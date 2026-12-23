@@ -272,7 +272,7 @@ def show_links(port, launch):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description='随桥 CareSpan · 医患随访')
-    parser.add_argument('--port', type=int, default=8876)
+    parser.add_argument('--port', type=int, default=8976)
     parser.add_argument('--db', default='main', help='工作库名称。已存在则继续使用')
     parser.add_argument('--initial', choices=['empty', 'joined', 'pending', 'answered'], default='pending')
     parser.add_argument('--open', action='store_true')
