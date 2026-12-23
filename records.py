@@ -1,0 +1,151 @@
+import json
+import re
+
+from care import observed_values
+from catalog import one, rows, scalar
+from core import day
+
+SURVEY = re.compile('问卷|题目|题干|选了|答案|填[写答]|量表|选择|答了|看清|提交|体验|所选|作答|选项|勾选')
+TASKS = re.compile('任务|待办|完成|随访|随诊|待做|打卡|已办|逾期|嘱托')
+FOLLOW = re.compile('随访|随诊')
+BOOKING = re.compile('预约|复诊|日程|哪一天|下次复查')
+PATH = re.compile('旅程|推荐|个人随访安排|当前阶段计划|随访计划|随访契约')
+
+
+def project_list(s):
+    s.medical()
+    return {'管理方案': [f'{p["title"]} v{p["current"]}' for p in rows(s.db,
+            'SELECT title,current FROM program WHERE archived=0 ORDER BY rowid')],
+            '本机在管入组数': scalar(s.db, "SELECT count(*) FROM enrollment WHERE state='在管'"),
+            '知识目录': rows(s.db, 'SELECT kind AS 类别,title AS 名称,state AS 状态 FROM asset ORDER BY rowid')}
+
+
+def task_facts(tasks, question, patient):
+    kinds = {'survey': '问卷', 'scale': '量表', 'article': '患教', 'instruction': '嘱托'}
+    active = [t for t in tasks if not t['submitted']]
+    done = [t for t in tasks if t['submitted']]
+    today = day()
+    info = {'今日待办数': sum(t['due'] == today for t in active),
+            '今日完成数': sum(t['submitted'][:10] == today for t in done),
+            '逾期未完成数': sum(t['due'] < today for t in active),
+            '未完成总数': len(active), '已完成总数': len(done)}
+    if patient and FOLLOW.search(question) and not re.search('几项|今天|统计|数量|逾期', question):
+        info = {k: v for k, v in info.items() if k in ('未完成总数', '已完成总数')}
+    display = [{'类型': kinds[t['kind']], '标题': t['title'], '任务日': t['due'],
+                '状态': '已完成' if t['submitted'] else '待办'} for t in (active + done)[:20]]
+    result = {'任务统计': info, '任务清单': display or '清单已查询，共 0 项。'}
+    if patient and FOLLOW.search(question):
+        result['任务清单'] = {'未完成': [x for x in display if x['状态'] == '待办'],
+                          '已完成': [{'标题': t['title'], '完成日': t['submitted'][:10]} for t in done[:20]]}
+        result['任务统计']['全部任务总数'] = len(tasks)
+    return result
+
+
+def survey_rows(c, eid, completed, doctor, trace):
+    summary, answers, details = [], [], []
+    for t in completed[:2]:
+        docs = rows(c, """SELECT id,kind,headline FROM document WHERE eid=? AND task=? ORDER BY id""", eid, t['id'])
+        summary.extend(d['headline'] for d in docs)
+        submitted = json.loads(t['response'])
+        answers.append({'问卷': t['title'], '提交日': t['submitted'][:10],
+                        '作答': [{'题目': v['label'], '选择': v['answer']} for v in submitted]})
+        if not doctor:
+            if t['kind'] == 'survey':
+                answers[-1].update(任务类型='questionnaire', 任务状态='completed')
+            continue
+        for d in docs:
+            def entry():
+                raw = one(c, """SELECT d.kind,d.created,t.payload FROM document d
+                       JOIN task t ON d.task=t.id AND d.eid=t.eid WHERE d.id=? AND d.eid=? AND t.id=?""",
+                          d['id'], eid, t['id'])
+                if not raw:
+                    return {}
+                result = {'记录时间': raw['created'], '标题': t['title'], '摘要': d['headline']}
+                if raw['kind'] == '量表':
+                    result.update({'来源类型': 'questionnaire', '记录': '问卷提交',
+                                   '问题与选项': [{'题目': x['label'], '备选': [o['label'] for o in x['options']]}
+                                               for x in json.loads(raw['payload'])['questions']]})
+                elif raw['kind'] == '打卡':
+                    result.update({'来源类型': 'task_record', '记录': '任务填答记录'})
+                return result
+            detail = trace.run('get_record_entry', {'entry_id': d['id']}, entry,
+                               lambda data: {'来源': data.get('来源类型'), '字段': list(data)})
+            if detail:
+                details.append(detail)
+    result = {'提交次数': len(completed), '最近填答记录': answers, '档案摘要': summary}
+    if doctor:
+        result['档案详情'] = details
+    elif summary:
+        result['档案摘要'] = [x.split('：', 1)[0] for x in summary]
+        result['档案摘要说明'] = {'摘要条数': len(summary), '正式文档类型': '未查到'}
+    return result
+
+
+def journey(c, eid, question):
+    job = one(c, "SELECT details FROM job WHERE eid=? AND kind='旅程更新' ORDER BY id DESC LIMIT 1", eid)
+    info = json.loads(job['details']) if job else {}
+    version = info.get('旅程版本')
+    count = scalar(c, 'SELECT count(*) FROM decision WHERE eid=?', eid)
+    result = {'旅程版本': version or '未查到', '推荐条数': count if version or count else '未查到',
+              '个人随访安排': info.get('个人随访安排') or '未查到已登记的个人随访安排'}
+    if re.search('依据|原因|理由|哪些推荐|建议内容|推荐内容|推荐是什么|推荐有哪些', question):
+        result['推荐依据'] = rows(c, 'SELECT title,reason,basis FROM decision WHERE eid=? ORDER BY id', eid)
+    return result
+
+
+def inventory(s, e, q, trace, tools):
+    if not e:
+        return project_list(s)
+    eid, c = e['id'], s.db
+    direct = SURVEY.search(q) or 'get_record_entry' in tools
+    archive = re.search('档案|文档|原始资料|记录来源', q)
+    counts = re.search('待办|任务|完成|打卡|逾期', q)
+    wants_task = bool(counts or (TASKS.search(q) and not re.search('文章|文献|问卷|阶段目标|方案原文', q)))
+    wants_journey = s.doctor and (PATH.search(q) or 'get_patient_journey' in tools)
+    wants_profile = (direct or archive or wants_task or wants_journey or 'get_patient_profile' in tools or
+                     re.search('观测|测评|指标|血压|血糖|体重|报告|作业|入组日', q))
+
+    def read_profile():
+        result = {'当前项目': e['title'], '方案版本': f'v{e["ver"]}', '当前阶段': e['stage_title'] or '未记录'}
+        if re.search('入组|加入|随访', q):
+            result['入组日'] = e['started'][:10]
+        if archive:
+            result['档案文档总数'] = scalar(c, 'SELECT count(*) FROM document WHERE eid=?', eid)
+        if s.doctor:
+            if '测评' in q:
+                result['测评记录数'] = scalar(c, 'SELECT count(*) FROM assessment WHERE eid=?', eid)
+            if '作业' in q:
+                result['作业总数'] = scalar(c, 'SELECT count(*) FROM job WHERE eid=?', eid)
+            if '指标' in q or '观测' in q:
+                result['观测字段数'] = scalar(c, 'SELECT count(*) FROM metric WHERE ref=? AND enabled', e['program'])
+        if wants_task:
+            tasks = rows(c, """SELECT kind,title,due,submitted FROM task WHERE eid=? ORDER BY id DESC""", eid)
+            result.update(task_facts(tasks, q, not s.doctor))
+        if BOOKING.search(q):
+            result['个人复诊预约'] = '本项目未查到已登记的个人复诊预约日期'
+        if FOLLOW.search(q) and not wants_journey and not re.search('文章|患教|文献|知识库', q):
+            result['个人随访安排'] = '尚无个人随访安排'
+        observations = observed_values(c, eid) if not s.doctor or wants_profile else []
+        if re.search('观测|指标|血压|血糖|体重|报告|记录的数值', q) or any(x['label'] in q for x in observations):
+            result['观测记录'] = [{'字段': x['label'], '记录': x['value'], '单位': x['unit'], '日期': x['observed']}
+                                for x in observations[:20]]
+        return result
+
+    if s.doctor and wants_profile:
+        params = {'patient_id': e['member'], 'enrollment_id': eid}
+        if direct:
+            params['entries'] = True
+        result = trace.run('get_patient_profile', params, read_profile, lambda x: {'项目': e['title'], '读取项': list(x)})
+    else:
+        result = read_profile()
+    if wants_journey:
+        result.update(trace.run('get_patient_journey', {'enrollment_id': eid}, lambda: journey(c, eid, q),
+                                lambda x: {k: v for k, v in x.items() if k != '推荐依据'}))
+    if direct:
+        done = rows(c, """SELECT id,title,kind,response,submitted FROM task WHERE eid=? AND submitted IS NOT NULL
+                    AND kind IN ('survey','scale') ORDER BY submitted DESC,id DESC""", eid)
+        selected = [item for item in done if item['title'] and item['title'] in q]
+        if not selected and '体验问卷' in q:
+            selected = [item for item in done if '体验问卷' in item['title']]
+        result.update(survey_rows(c, eid, selected if selected or '体验问卷' in q else done, s.doctor, trace))
+    return result

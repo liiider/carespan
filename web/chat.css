@@ -1,0 +1,452 @@
+.patient-shell.chat-shell {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: calc(67px + env(safe-area-inset-bottom));
+}
+.chat-shell .patient-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 26px;
+}
+#consult-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.consult-hero {
+  padding: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.consult-hero h1 {
+  font-size: 24px;
+}
+.consult-hero .page-sub {
+  color: #c0e3df;
+  overflow-wrap: anywhere;
+}
+.consult-hero .btn {
+  background: #ffffff0c;
+  color: #f0ffff;
+  border: 1px solid #ffffff40;
+  font-size: 13px;
+  padding: 8px 12px;
+  gap: 4px;
+}
+.consult-hero .btn:hover {
+  color: #fff;
+  background: #ffffff20;
+}
+.advice {
+  font-size: 13px;
+  line-height: 1.55;
+  background: #f6fcfc;
+  color: #47596d;
+  border: 1px solid #9de4de;
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+.messages {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  scrollbar-color: #e2e8f0 transparent;
+  padding-right: 8px;
+}
+.ai-msg {
+  flex: none;
+  max-width: 84%;
+  border: 1px solid var(--line);
+  background: white;
+  align-self: flex-start;
+  border-radius: 14px 14px 14px 4px;
+  padding: 10px 13px;
+  font-size: 16px;
+  line-height: 1.62;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.message-text,
+.streaming {
+  white-space: pre-wrap;
+}
+.ai-user {
+  align-self: flex-end;
+  background: var(--brand);
+  color: white;
+  border: 0;
+  border-radius: 14px 14px 4px 14px;
+}
+.ai-error {
+  border-color: #ffcaca;
+  color: #a22;
+}
+.streaming {
+  color: var(--text);
+}
+.chat-empty {
+  margin: auto;
+  font-size: 13px;
+  color: #64748b;
+  padding: 12px;
+}
+.quick-list {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-direction: column;
+}
+.prompt {
+  font-size: 15px;
+  color: var(--brand);
+  background: white;
+  min-height: 44px;
+  font-weight: 500;
+  border: 1px solid #dfe8ef;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+}
+.prompt:hover {
+  background: #eafffb;
+}
+.patient-composer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  background: white;
+}
+.patient-composer:focus-within,
+.doctor-composer:focus-within {
+  border-color: var(--brand);
+}
+.patient-composer textarea {
+  resize: none;
+  padding: 4px 0;
+  min-height: 56px;
+  border: none;
+  outline: none;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.stream-label {
+  font-size: 14px;
+  line-height: 20px;
+  color: #536680;
+  min-height: 20px;
+}
+#ai-status {
+  margin-top: -5px;
+  min-height: 20px;
+}
+.error-text {
+  color: var(--danger);
+}
+.doctor-conversation {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 18px;
+  padding: 16px clamp(20px, 3.8vw, 54px) 28px;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+}
+.doctor-conversation .messages {
+  padding: 12px 6px 20px;
+  gap: 18px;
+}
+.doctor-conversation .ai-msg {
+  font-size: 15px;
+  line-height: 1.8;
+  padding: 14px 18px;
+}
+.doctor-composer {
+  background: white;
+  border: 1px solid #d8e1ec;
+  box-shadow: 0 6px 18px #0f172a08;
+  border-radius: 18px;
+  padding: 12px 14px 12px;
+}
+.doctor-composer textarea {
+  resize: none;
+  outline: none;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  padding: 4px;
+}
+.doctor-composer .stream-label {
+  padding-left: 4px;
+  font-size: 12px;
+}
+.doctor-composer .stream-label:empty {
+  display: none;
+}
+.compose-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.compose-actions small {
+  color: var(--muted);
+}
+.attach-btn {
+  color: var(--text);
+  padding: 9px;
+  border-radius: 10px;
+}
+.attach-btn:hover {
+  background: var(--wash);
+}
+.file-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.file-tag {
+  padding: 5px 10px;
+  font-size: 12px;
+  color: #007465;
+  background: #eefaf5;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.message-attachment {
+  display: flex;
+  align-items: center;
+  color: inherit;
+  gap: 5px;
+  text-decoration: underline;
+}
+.assistant-empty {
+  margin: auto;
+  text-align: center;
+  padding: 12px;
+}
+.assistant-empty h2 {
+  font-size: 25px;
+}
+.ai-emblem {
+  margin: 0 auto 15px;
+  width: 60px;
+  height: 60px;
+  color: #007e75;
+  background: #deefed;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+}
+.assistant-empty p {
+  margin: 10px 0 20px;
+  font-size: 14px;
+  color: var(--text);
+}
+.ai-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+.ai-prompts .prompt {
+  font-size: 14px;
+  padding: 10px 14px;
+}
+.sources {
+  color: var(--muted);
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.citation {
+  display: block;
+  padding: 4px;
+}
+.citation .icon {
+  margin-right: 4px;
+}
+.draft-row {
+  margin-top: 12px;
+}
+.drawer-open {
+  overflow: hidden;
+}
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #0f172a48;
+  cursor: default;
+}
+.patient-drawer {
+  position: fixed;
+  right: 0;
+  top: 0;
+  width: min(650px, 100%);
+  bottom: 0;
+  z-index: 21;
+  box-shadow: -14px 0 34px #0f172a12;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+}
+.patient-drawer .detail-head {
+  padding: 10px 20px;
+  min-height: 64px;
+}
+.patient-drawer .detail-head h1 {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.patient-drawer .doctor-conversation {
+  padding: 12px 18px 18px;
+}
+.patient-drawer .assistant-empty h2 {
+  font-size: 21px;
+}
+.patient-drawer .ai-prompts {
+  align-items: center;
+  flex-direction: column;
+}
+@media (max-height: 745px) {
+  .quick-list {
+    flex-direction: row;
+    overflow-x: auto;
+    flex: none;
+    scrollbar-width: none;
+  }
+  .quick-list button {
+    white-space: nowrap;
+    font-size: 13px;
+    min-height: 36px;
+  }
+  .consult-hero {
+    padding: 12px 15px;
+  }
+  .consult-hero h1 {
+    font-size: 20px;
+  }
+  .advice {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+  .chat-shell .patient-main {
+    padding: 10px 12px 8px;
+  }
+  .patient-composer {
+    padding: 8px;
+  }
+  .patient-composer textarea {
+    min-height: 44px;
+    max-height: 48px;
+  }
+  .doctor-conversation textarea {
+    max-height: 54px;
+  }
+}
+@media (max-height: 525px) {
+  .patient-shell.chat-shell {
+    min-height: 480px;
+  }
+  .chat-shell .patient-head {
+    display: none;
+  }
+  .advice {
+    display: none;
+  }
+  .patient-drawer .detail-head {
+    min-height: 42px;
+  }
+  .patient-drawer .doctor-conversation {
+    gap: 2px;
+    padding: 6px 12px;
+  }
+  .doctor-composer {
+    padding: 6px;
+  }
+  .doctor-conversation .messages {
+    padding: 4px;
+  }
+}
+
+.patient-drawer .doctor-conversation .messages {
+  gap: 14px;
+  padding: 20px 16px;
+  background: #f4fcfa;
+}
+.tool-card {
+  flex: none;
+  align-self: flex-start;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 14px 18px;
+  font-size: 13px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+}
+.tool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tool-name {
+  color: #007c72;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tool-state {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tool-state.ok {
+  color: #047857;
+}
+.tool-state.err {
+  color: #b42318;
+}
+.tool-card details {
+  margin-top: 6px;
+}
+.tool-card summary {
+  cursor: pointer;
+  padding: 7px 0;
+  font-size: 14px;
+}
+.tool-card pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  max-height: 22rem;
+  overflow: auto;
+  font: 12px/1.6 ui-monospace, monospace;
+  padding: 8px 10px;
+  margin: 6px 0 0;
+  background: #f1f5f9;
+  border-radius: 8px;
+}
