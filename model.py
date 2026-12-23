@@ -12,6 +12,7 @@ from catalog import PRIVATE, j, read
 from core import Fault, require
 
 MODEL_FILE = PRIVATE / 'local-model.json'
+DEFAULT_MODEL = 'gpt-6-luna'
 OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions'
 PROVIDERS = ('openai', 'local', 'custom')
 
@@ -72,7 +73,9 @@ def demo_data(path=None):
     try:
         data = read(path or store.DEMO_FILE)
     except FileNotFoundError:
-        return {'provider': 'local'}
+        if MODEL_FILE.is_file():
+            return {'provider': 'local'}
+        return {'provider': 'openai', 'profiles': {'openai': profile('openai', {'model': DEFAULT_MODEL})}}
     except (OSError, ValueError):
         raise Fault('无法读取 demo-model.json，请检查演示模型配置', 503)
     require(isinstance(data, dict) and data.get('provider') in PROVIDERS and
@@ -99,7 +102,7 @@ def settings():
         if saved is not None:
             cfg = profile(provider, saved, 503)
         elif provider == 'openai':
-            cfg = profile(provider, {'model': 'gpt-6-luna'})
+            cfg = profile(provider, {'model': DEFAULT_MODEL})
         elif provider == 'local' and MODEL_FILE.exists():
             cfg = configuration()
         else:
@@ -203,7 +206,7 @@ def select_tools(question, previous, tools, cfg=None):
                 function = call.get('function') or {}
                 name = function.get('name')
                 if isinstance(name, str) and name in tools and name not in names:
-                    arguments = function.get('arguments') or '{}'
+                    arguments = function.get('arguments')
                     if arguments == {} or (isinstance(arguments, str) and json.loads(arguments) == {}):
                         names.append(name)
             stats = {k: n for k, n in (data.get('usage') or {}).items()

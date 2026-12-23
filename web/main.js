@@ -21,19 +21,19 @@ document.body.className = state.role
 let tick
 function login() {
   clearInterval(tick)
-  document.title = doctor ? '医生工作台 · 登录（本地）' : '默认租户 · 患者档案（本地）'
+  document.title = doctor ? '随桥 · 医生登录' : '随桥 · 患者档案（本地）'
   app.innerHTML = doctor
     ? `<main class="login"><section class="login-card">
- <div class="login-splash"><div class="brand">${mark}疾病管理</div><h1>医生工作台</h1><p>管理随访方案，持续跟进患者健康。</p><img class="hospital" src="/campus.svg" alt=""></div>
- <form id="doctor-login"><h2>欢迎登录</h2><p>请使用医院分配的账号登录</p>
+ <div class="login-splash"><div class="brand">${mark}随桥 CareSpan</div><h1>医生工作台</h1><p>管理随访方案，持续跟进患者健康。</p><img class="hospital" src="/campus.svg" alt=""></div>
+ <form id="doctor-login"><h2>欢迎登录</h2><p>已填好演示账号，可直接登录</p>
  <label>用户名<input name="user" type="text" placeholder="用户名" required autocomplete="off" value="doctor"></label>
  <label>密码<input name="password" type="password" placeholder="密码" required autocomplete="off" value="demo"></label>
  <button type="submit" class="btn primary wide">登录</button><p class="form-error error" hidden role="alert"></p>
- <span class="demo-note">本机复刻 · 已填演示账号，请勿输入真实账号</span></form></section></main>`
-    : `<main class="gateway auth-gate"><header class="tenant"><span class="tenant-mark">${icon('plus', 30)}</span><span><b>默认租户</b><small>患者服务中心</small></span></header>
+ <span class="demo-note">仅限虚构数据，请勿输入真实账号</span></form></section></main>`
+    : `<main class="gateway auth-gate"><header class="tenant"><span class="tenant-mark">${icon('plus', 30)}</span><span><b>随桥</b><small>患者服务中心</small></span></header>
  <section class="gate-text"><div class="eyebrow">家庭健康档案</div><h1>把家人的档案<br>放在手边</h1><p>登录后可以为家庭成员建立独立档案，用唯一的院内 MRN 管理每位患者。</p></section>
  <form id="patient-login" class="gate-box"><div class="row between"><h2>登录患者端</h2><span class="secure">${icon('lock', 13)}安全登录</span></div>
- <p>使用手机号与短信验证码登录</p>
+ <p>使用测试手机号，验证码会显示在本页</p>
  <label for="mobile">手机号</label><div class="gate-field">${icon('phone')}<input name="mobile" id="mobile" placeholder="请输入手机号" type="tel" inputmode="numeric" maxlength="11" required pattern="1[3-9][0-9]{9}" autocomplete="off"></div>
  <label for="code">短信验证码</label><div class="gate-field">${icon('chat')}<input id="code" name="code" placeholder="请输入 6 位验证码" autocomplete="off" inputmode="numeric" maxlength="6" required><button class="plain" id="get-code" type="button" data-act="code">获取验证码</button></div>
  <div id="code-hint"></div><button class="btn primary wide">进入患者端 ${icon('arrow')}</button>
@@ -95,10 +95,10 @@ async function render() {
     if (!isCurrent()) return
     const args = route()
     document.title = doctor
-      ? '疾病管理 · 医生端（本地）'
+      ? '随桥 · 医生端'
       : args[0] === 'care'
-        ? '疾病管理 · 患者端（本地）'
-        : '默认租户 · 患者档案（本地）'
+        ? '随桥 · 患者端'
+        : '随桥 · 患者档案（本地）'
     await (doctor ? desktop : mobile)(args, isCurrent)
     if (isCurrent()) window.scrollTo(0, 0)
   } catch (e) {

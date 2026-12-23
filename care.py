@@ -10,7 +10,7 @@ from catalog import j, one, rows, scalar
 from core import ARCHIVE_PROGRAM, ENROLL, Fault, choice, date_string, day, found, hydrate, integer, job, notice, require, stamp, text
 from programs import program
 
-EXPERIENCE = {'title': '小满虚构测试·体验问卷', 'question': '你能看清今天的任务说明吗？', 'options': ['能看清', '需要更大字体']}
+EXPERIENCE = {'title': '随桥·体验问卷', 'question': '你能看清今天的任务说明吗？', 'options': ['能看清', '需要更大字体']}
 
 
 def people(s, d):

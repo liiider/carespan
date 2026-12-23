@@ -38,7 +38,7 @@ export function frame(selected, content, classes = '') {
     .join('')
   app.innerHTML = `<main class="layout">
  <aside class="sidebar" id="sidebar">
- <div class="sidebar-brand brand">${mark}疾病管理 <span>医生端</span></div>
+ <div class="sidebar-brand brand">${mark}随桥 <span>医生端</span></div>
  <nav class="sidebar-nav" aria-label="功能频道">${nav}</nav>
  <section class="sidebar-conv">${histories()}</section>
  <footer class="sidebar-footer">
@@ -49,7 +49,7 @@ export function frame(selected, content, classes = '') {
  </aside>
  ${button('menu', '', 'sidebar-shade', 'aria-label="收起菜单"')}
  <section class="work">
- <header class="compact-top">${button('menu', icon('menu', 21), 'plain', 'aria-label="打开菜单"')}<div class="brand">${mark}疾病管理</div><span class="muted">医生端</span></header>
+ <header class="compact-top">${button('menu', icon('menu', 21), 'plain', 'aria-label="打开菜单"')}<div class="brand">${mark}随桥</div><span class="muted">医生端</span></header>
  <div id="pane" class="${classes}">${content}</div>
  </section></main>`
 }
@@ -83,7 +83,7 @@ function cards() {
   const card = (p) => `<button class="dm-program-card" data-act="program" data-id="${p.ref}" type="button">
  <div class="dm-program-head"><span class="dm-program-mark">${esc(p.disease[0])}</span><div class="dm-program-head-text"><span class="dm-program-name">${esc(p.title)}</span><span class="dm-program-disease">${esc(p.disease)} · ${esc(p.code)}</span></div><span class="card-arrow">→</span></div>
  <p class="dm-program-desc">${esc(p.description || '暂无方案说明')}</p>
- <div class="dm-program-foot" title="汇总保留原版数量及本机变化。名单只含本机成员。"><span class="dm-program-stat"><strong>${p.active_count}</strong>在管</span><span class="dm-program-stat"><strong>${p.total_count}</strong>累计入组</span><span class="dm-program-version">${p.archived ? '已归档 · ' : ''}v${p.current}</span></div></button>`
+ <div class="dm-program-foot" title="汇总包含导入数量和本机变化，名单只列出本机成员。"><span class="dm-program-stat"><strong>${p.active_count}</strong>在管</span><span class="dm-program-stat"><strong>${p.total_count}</strong>累计入组</span><span class="dm-program-version">${p.archived ? '已归档 · ' : ''}v${p.current}</span></div></button>`
   $('#program-cards').innerHTML =
     (list.length
       ? `<div class="dm-grid">${list.map(card).join('')}</div>`

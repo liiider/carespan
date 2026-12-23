@@ -4,8 +4,8 @@ const path = require('node:path')
 const { chromium } = require(process.env.PW || 'playwright')
 const project = path.resolve(__dirname, '..')
 const base = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8901)
-const output = path.resolve(process.env.ARTIFACTS || path.join(project, '../thoracic-private/checks'))
-const cases = path.resolve(project, '../thoracic-private/reference-20261221/case')
+const output = path.resolve(process.env.ARTIFACTS || path.join(project, '.carespan/checks'))
+const cases = path.resolve(process.env.CARESPAN_CATALOG || path.join(project, '.carespan/catalog'), 'case')
 const stamp = String(Date.now()).slice(-8)
 const userName = '虚构成员' + stamp
 const trial = 'QA-' + stamp
@@ -146,7 +146,10 @@ async function episode(d, p) {
   assert.match(await d.locator('.case-progress').innerText(), /未记录/)
   assert.match(await d.locator('.case-progress').innerText(), /0\/28/)
   await click(d, 'case-ai')
-  const questions = textFile('previous-doctor').turns.map((t) => t.question)
+  const questions = [
+    '能否派发一份体验问卷？只回答功能，不执行。',
+    '已确认，今天派发问卷。标题：随桥·体验问卷。题目：你能看清今天的任务说明吗？选项：能看清、需要更大字体。',
+  ]
   await talk(d, questions[0], 'drawer', 'D-咨询')
   assert.equal(await d.locator('#recent-tasks .case-item').count(), 0)
   const answer = await talk(d, questions[1], 'drawer', 'D-确认')
@@ -173,7 +176,7 @@ async function episode(d, p) {
   await p.locator('.record-card').first().waitFor()
   assert.equal(await p.locator('.record-list button').count(), 2)
   await click(d, 'case-refresh')
-  await d.getByText('量表「小满虚构测试·体验问卷」填答记录', { exact: false }).first().waitFor()
+  await d.getByText('量表「随桥·体验问卷」填答记录', { exact: false }).first().waitFor()
   const actions = d.locator('.case-actions')
   assert.equal(await actions.locator('[data-kind=documents] .badge').innerText(), '2')
   assert.equal(await actions.locator('[data-kind=tasks] .badge').innerText(), '1')
@@ -202,7 +205,7 @@ async function episode(d, p) {
   await click(p, 'new-chat')
   await p.locator('.chat-empty').waitFor()
   assert.equal(await p.locator('.ai-msg').count(), 0)
-  hit('原版四题在同一会话按时序完成，刷新可恢复、新咨询清空当前界面')
+  hit('四次提问在同一会话按时序完成，刷新可恢复、新咨询清空当前界面')
 }
 
 async function knowledge(d) {
@@ -305,7 +308,7 @@ async function assistant(d, p) {
 }
 async function main() {
   const identity = await fetch(base + '/local-status').then((r) => r.json())
-  assert.equal(identity.app, 'disease-management-replica')
+  assert.equal(identity.app, 'carespan')
   assert.match(identity.workspace, /^qa-/)
   const b = await chromium.launch({
     headless: true,

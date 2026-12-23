@@ -10,10 +10,12 @@ import unicodedata
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PRIVATE = HERE.parent / 'thoracic-private'
-ROOT = PRIVATE / 'reference-20261221'
+PATHS_FILE = HERE / '.carespan.local.json'
+PATHS = json.loads(PATHS_FILE.read_text(encoding='utf-8')) if PATHS_FILE.is_file() else {}
+PRIVATE = (HERE / PATHS.get('data', '.carespan')).resolve()
+ROOT = PRIVATE / PATHS.get('catalog', 'catalog')
 CATALOG = ROOT / 'reference.sqlite3'
-RUNTIME = PRIVATE / 'replica-runtime'
+RUNTIME = PRIVATE / PATHS.get('runtime', 'workspaces')
 
 
 def j(value):
@@ -146,7 +148,7 @@ def pdf_facts(ref, path, output):
         return match[1].strip() if match else ''
     info['pdf_pages'] = int(field('Pages'))
     if field('Encrypted') != 'no' and 'copy:yes' not in field('Encrypted'):
-        info['recover'] = 'PDF 未开放复制，仅保留授权原件及原站页区'
+        info['recover'] = 'PDF 未开放复制，仅保留文件与已有页区'
         return info
     if not shutil.which('pdftotext'):
         return info
@@ -155,7 +157,7 @@ def pdf_facts(ref, path, output):
     pages = raw.split('\f')
     if pages and not pages[-1].strip():
         pages.pop()
-    info.update(recover='本机文本层，未纳入原版检索', extracted_pages=len(pages),
+    info.update(recover='本机文本层，未纳入索引', extracted_pages=len(pages),
                 pages_with_text=sum(bool(x.strip()) for x in pages))
     output.mkdir(mode=0o700, exist_ok=True)
     dump(output / (ref + '.json'), {'pdf': ref, 'method': 'pdftotext -layout', 'pages': [
@@ -229,7 +231,7 @@ def load_library(c, root):
             meta.update(empty=sum(not x['body'].strip() for x in d['pages']),
                         shown=sum(len(x['body']) for x in d['pages']))
         elif state == '解析失败':
-            meta['recover'] = '参考界面未提供下载原文件，未重试解析'
+            meta['recover'] = '未提供原文件，未重试解析'
         else:
             raise ValueError('未知文献状态')
         c.execute("INSERT INTO asset VALUES(?, 'literature',?,?,1,'PDF','',?,?,?)",
@@ -294,7 +296,7 @@ def build(root=ROOT):
         dump(root / 'audit.json', {'counts': counts, 'documents': docs, 'source': rows(c, 'SELECT * FROM source ORDER BY file')})
         with (root / '文献核对.csv').open('w', encoding='utf-8-sig', newline='') as f:
             w = csv.writer(f)
-            w.writerow(['编号','名称','原版状态','标称字数','页面字符','原版页区','空页区','PDF页数','文件字节','本机说明','SHA256'])
+            w.writerow(['编号','名称','导入状态','标称字数','页面字符','导入页区','空页区','PDF页数','文件字节','本机说明','SHA256'])
             for d in docs:
                 w.writerow([d.get(k, '') for k in ('ref','title','state','chars','shown','count','empty','pdf_pages','bytes','recover','sha256')])
         print(counts)

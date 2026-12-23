@@ -211,7 +211,7 @@ export function editProgram(p) {
     `<form id="plan-form" data-ref="${p?.ref || ''}">
  <div class="form-grid">${field('项目名称', 'title', p?.title, 'required maxlength="120"')}${field('病种', 'disease', p?.disease, 'required maxlength="120"')}</div>
  <div class="space">${area('方案描述', 'description', p?.description, 'rows="3"')}</div>
- <div class="between space"><h3>管理阶段</h3><span class="muted">${p ? '保存将生成新版本，已入组成员仍使用原版本。' : ''}</span></div>
+ <div class="between space"><h3>管理阶段</h3><span class="muted">${p ? '保存将生成新版本，已入组成员仍使用入组时的版本。' : ''}</span></div>
  <div class="stage-edit-list stack space">${st.map(stageEditor).join('')}</div>
  ${button('stage-add', icon('plus', 16) + '添加阶段', 'btn space')}${foot(p ? '保存新版本' : '保存方案')}</form>`,
     'large',

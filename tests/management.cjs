@@ -4,7 +4,7 @@ const path = require('node:path')
 const { chromium } = require(process.env.PW || 'playwright')
 const base = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8903)
 const out = path.resolve(
-  process.env.ARTIFACTS || path.join(__dirname, '../../thoracic-private/checks/maintenance'),
+  process.env.ARTIFACTS || path.join(__dirname, '../.carespan/checks/maintenance'),
 )
 const id = String(Date.now()).slice(-7)
 const errors = [],
@@ -120,7 +120,7 @@ async function library(p) {
   await p.locator('[data-state=restore]').click()
   await click(p, 'confirmed')
   await p.locator('[data-state=archive]').waitFor()
-  verify('原版文献异常态、本机文本上传、重解析、草稿与发布、归档恢复')
+  verify('文献异常状态、本机文本上传、重解析、草稿与发布、归档恢复')
   await p.locator('a[href="#knowledge/scale"]').click()
   await click(p, 'new-asset')
   const scale = p.locator('#scale-form')
@@ -259,7 +259,7 @@ async function exchange(d, p) {
 }
 async function main() {
   const info = await fetch(base + '/local-status').then((r) => r.json())
-  assert.equal(info.app, 'disease-management-replica')
+  assert.equal(info.app, 'carespan')
   assert.match(info.workspace, /^qa-/)
   const b = await chromium.launch({
     headless: true,

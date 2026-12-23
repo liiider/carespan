@@ -118,7 +118,7 @@ function detailActions(a) {
         'asset-state',
         '重新解析',
         'btn',
-        a.uploaded ? 'data-state="retry"' : 'disabled title="原版解析状态已保留，本地新上传文献可重新解析"',
+        a.uploaded ? 'data-state="retry"' : 'disabled title="请上传文件后重新解析"',
       ) +
       act('delete', '删除')
     )
@@ -142,7 +142,7 @@ function pageContent(a) {
  ${jump(n - 1, '上一页', n === 1)}<input type="number" name="page" min="1" max="${a.meta.count}" value="${n}" aria-label="跳转页码" required><button class="btn small">跳转</button>${jump(n + 1, '下一页', n >= a.meta.count)}</form>
  ${a.matches.length ? `<div class="row space">匹配页区 ${a.matches.map((v) => jump(v, v, n === v)).join('')}</div>` : ''}
  <h3 class="space">第 ${n} 页</h3>
- <div class="prose space document-text">${esc(a.page.body) || empty('本页区在原版中没有独立正文。')}</div></section>`
+ <div class="prose space document-text">${esc(a.page.body) || empty('此页区没有正文。')}</div></section>`
 }
 function scaleContent(a) {
   const v = a.versions[0],
@@ -183,7 +183,7 @@ function detail(a) {
    a.kind === 'literature'
      ? a.page
        ? pageContent(a)
-       : `<div class="card"><h3 class="danger">解析失败</h3><p class="muted mt8">${a.uploaded ? '未取得可用文本层，请检查 PDF 或上传 UTF-8 文本。' : '参考站解析失败，未提供可下载原件或正文。'}</p></div>`
+       : `<div class="card"><h3 class="danger">解析失败</h3><p class="muted mt8">${a.uploaded ? '未取得可用文本层，请检查 PDF 或上传 UTF-8 文本。' : '没有可下载的文件或正文。'}</p></div>`
      : a.kind === 'scale'
        ? scaleContent(a)
        : `${a.draft ? '<div class="card muted">已保存未发布的草稿，点击编辑继续。</div>' : ''}
@@ -275,7 +275,7 @@ actions['asset-state'] = (b) => {
   const details = {
     archive: ['归档文章', '归档后不可再分发。'],
     restore: ['恢复文章', '恢复后可再次分发。'],
-    disable: ['停用量表', '已派发的问卷仍按原版本计分。'],
+    disable: ['停用量表', '已派发的问卷仍按派发时的版本计分。'],
     enable: ['启用量表', '启用后可再次分发。'],
     delete: ['删除文档', '删除本地工作库中的文档与索引。原始归档不会改变。'],
     retry: ['重新解析', '用原件重新提取文本，替换该本地文档现有索引。'],

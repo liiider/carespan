@@ -5,13 +5,13 @@ const checks = [],
 process.umask(0o077)
 const path = require('node:path')
 const out = path.resolve(
-  process.env.ARTIFACTS || path.join(__dirname, '../../thoracic-private/checks/screens'),
+  process.env.ARTIFACTS || path.join(__dirname, '../.carespan/checks/screens'),
 )
 fs.mkdirSync(out, { recursive: true, mode: 0o700 })
 const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8903)
 ;(async () => {
   const info = await fetch(origin + '/local-status').then((r) => r.json())
-  if (info.app !== 'disease-management-replica' || !info.workspace.startsWith('qa-'))
+  if (info.app !== 'carespan' || !info.workspace.startsWith('qa-'))
     throw Error('请用独立的 qa- 测试库')
   const b = await chromium.launch({
     headless: true,

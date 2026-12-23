@@ -113,9 +113,12 @@ class Provider(unittest.TestCase):
         self.assertEqual(selected['tools'][0]['function']['name'], 'profile')
         self.assertEqual(selected['reasoning_effort'], 'none')
         self.assertNotIn('unit-test-credential', j([self.cfg, spec, selected]))
-        self.assertNotIn('openai.com', model.configuration()['endpoint'])
-        self.setting.write_text('{"provider":"local"}')
-        self.assertEqual(model.demo_configuration(self.setting), model.configuration())
+        local = self.setting.with_name('local-model.json')
+        local.write_text(j({'endpoint': 'http://127.0.0.1:8000/v1', 'model': 'test'}))
+        with patch.object(model, 'MODEL_FILE', local):
+            self.assertNotIn('openai.com', model.configuration()['endpoint'])
+            self.setting.write_text('{"provider":"local"}')
+            self.assertEqual(model.demo_configuration(self.setting), model.configuration())
         self.setting.write_text('{"provider":"wrong"}')
         with self.assertRaises(Fault):
             model.demo_configuration(self.setting)

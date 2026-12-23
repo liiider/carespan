@@ -5,7 +5,7 @@ import model
 from care import EXPERIENCE, dispatch, save_note, survey_spec
 from catalog import j, one, rows, scalar
 from core import Fault, day, found, hydrate, integer, require, stamp, text
-from evidence import mask, prepare
+from evidence import capability_only, mask, prepare
 from lookup import PREVIOUS, SOURCES, Trace, prior_users
 
 
@@ -41,7 +41,7 @@ def quoted(text):
 
 def intent(question):
     q = question.strip()
-    if re.search(r'不执行|只回答|只咨询|暂不|先别|取消|暂停|请勿|不要(?!重复)|不发送|不派发|不创建(?:任何|问卷)|'
+    if capability_only(q) or re.search(r'不执行|只回答|只咨询|暂不|先别|取消|暂停|请勿|不要(?!重复)|不发送|不派发|不创建(?:任何|问卷)|'
                  r'无需派发|只查|能否|可否|是否|可以吗|假设|如果要|怎么|如何|说明流程|尚未确认|未确认|不确认|'
                  r'(?:不|别|勿|禁止|不要|无需)(?:再|直接|实际|立即|进行)?(?:下发|创建问卷|发送|派发|发放|分发|执行|发给|发一)', q):
         return None
@@ -182,8 +182,16 @@ def add_msg(c, cid, req, who, content, context=None, files=None):
     c.execute('UPDATE conversation SET updated=? WHERE id=?', (stamp(), cid))
 
 
+def recent_history(c, cid):
+    return rows(c, """SELECT who,content FROM (SELECT m.id,m.who,m.content FROM message m
+                WHERE m.conversation=? AND m.who IN ('user','assistant')
+                AND EXISTS (SELECT 1 FROM message a WHERE a.conversation=m.conversation
+                AND a.req=m.req AND a.who='assistant' AND a.context NOT LIKE '%"channel":"note-%')
+                ORDER BY m.id DESC LIMIT 6) ORDER BY id""", cid)
+
+
 def plan_reads(s, eid, question, history, selector):
-    if not selector or not s.doctor or re.search('只回答功能|派发|下发|不执行任何写入|如何操作|流程说明', question):
+    if not selector or not s.doctor or capability_only(question) or re.search('派发|下发|不执行任何写入|如何操作|流程说明', question):
         return {}
     permitted = SOURCES if eid else {k: v for k, v in SOURCES.items() if k.startswith('search_') or k == 'get_program_guideline'}
     member = s.member(s.enrollment(eid)['member']) if eid else None
@@ -225,15 +233,12 @@ def respond(s, d, emit, engine=None, selector=None):
             require(previous, '上次回复尚未完成，请刷新会话', 409)
             immediate = previous['content'], json.loads(previous['context'])
         else:
-            history = rows(c, """SELECT who,content FROM (SELECT m.id,m.who,m.content FROM message m
-                WHERE m.conversation=? AND m.who IN ('user','assistant')
-                AND EXISTS (SELECT 1 FROM message a WHERE a.conversation=m.conversation
-                AND a.req=m.req AND a.who='assistant' AND a.context NOT LIKE '%"channel":"note-%')
-                ORDER BY m.id DESC LIMIT 6) ORDER BY id""", cid)
             add_msg(c, cid, req, 'user', question, files=files)
             immediate = perform(s, conv, req, question, confirmation)
             if immediate:
                 add_msg(c, cid, req, 'assistant', immediate[0], immediate[1])
+            else:
+                history = [] if s.doctor and capability_only(question) else recent_history(c, cid)
     if immediate:
         answer, context = immediate
         emit('delta', {'text': answer})

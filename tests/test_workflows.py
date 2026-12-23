@@ -15,13 +15,14 @@ from catalog import CATALOG, ROOT, checksum, connect, read, rows, scalar
 from core import DEMO_MOBILE, Fault, Scope, auth, day, owner_for, phone_owner
 
 
-class Replica(unittest.TestCase):
+class WorkspaceTest(unittest.TestCase):
     initial = 'joined'
 
     def setUp(self):
         self.db = workspace.memory(self.initial)
         self.addCleanup(self.db.close)
         self.doc, self.patient = workspace.demo_scopes(self.db)
+        self.ref = self.doc.enrollment(1)["program"]
         self.other = Scope(self.db, phone_owner('13000000002'))
 
     def count(self, table):
@@ -42,7 +43,8 @@ class Replica(unittest.TestCase):
             self.assertEqual(error.exception.status, status)
 
 
-class Catalog(Replica):
+@unittest.skipUnless((ROOT / "audit.json").is_file(), "需要扩展资料库及其清单")
+class Catalog(WorkspaceTest):
     initial = 'answered'
 
     def test_archive_bytes_and_tables(self):
@@ -114,7 +116,25 @@ class Catalog(Replica):
         self.failure(programs.statistics, self.doc, {'ref': 'P05', 'days': 6})
 
 
-class Family(Replica):
+class Startup(unittest.TestCase):
+    def test_pending_demo_persists_without_reseeding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'main.sqlite3'
+            workspace.initialize(path, 'pending')
+            with closing(connect(path)) as db, db:
+                doctor, patient = workspace.demo_scopes(db)
+                task, = care.overview(patient, {'eid': 1})['tasks']
+                self.assertIsNone(task['submitted'])
+                care.submission(patient, {'id': task['id'], 'answers': {'q1': 1}})
+            workspace.initialize(path, 'pending')
+            with closing(connect(path)) as db:
+                doctor, patient = workspace.demo_scopes(db)
+                task, = care.overview(doctor, {'eid': 1})['tasks']
+                self.assertTrue(task['submitted'])
+                self.assertEqual(patient.task(task['id'])['response'][0]['answer'], '需要更大字体')
+
+
+class Family(WorkspaceTest):
     def test_challenge_is_single_use_and_sessions_are_scoped(self):
         with self.db:
             code = auth(self.db, 'patient', 'code', {'mobile': DEMO_MOBILE})
@@ -130,7 +150,7 @@ class Family(Replica):
         self.failure(auth, self.db, 'patient', 'login', data)
 
     def test_duplicate_and_cross_family_enrollment(self):
-        self.failure(care.join, self.patient, {'member': 1, 'ref': 'P05', 'ver': 1}, status=409)
+        self.failure(care.join, self.patient, {'member': 1, 'ref': self.ref, 'ver': 1}, status=409)
         self.failure(care.join, self.other, {'member': 1, 'ref': 'P08', 'ver': 2}, status=404)
         self.failure(care.remove_member, self.patient, {'id': 1}, status=409)
         self.failure(care.add_member, self.patient, {'name': '甲', 'mrn': 'LOCAL-DEMO-01'}, status=409)
@@ -174,7 +194,7 @@ class Family(Replica):
             care.end_care(self.patient, {'eid': 1, 'state': '已退出'})
         self.failure(self.insert_task, status=409)
         self.failure(self.submit, tid, {'q1': 0}, status=409)
-        other = care.join(self.patient, {'ref': 'P05', 'member': 1, 'ver': 1})['eid']
+        other = care.join(self.patient, {'ref': self.ref, 'member': 1, 'ver': 1})['eid']
         self.assertEqual(care.overview(self.patient, {'eid': other})['documents'], [])
         self.assertEqual(len(care.overview(self.patient, {'eid': 1})['documents']), 2)
 
@@ -213,11 +233,12 @@ class Family(Replica):
                 self.assertEqual(scalar(db, 'SELECT count(*) FROM document'), 2)
                 self.assertEqual(scalar(db, 'SELECT count(*) FROM job'), 3)
 
-class Versions(Replica):
+class Versions(WorkspaceTest):
     def test_plan_edits_preserve_enrollment_and_old_stage(self):
+        total = self.count("program")
         old = self.patient.enrollment(1)
-        old_stage = scalar(self.db, "SELECT title FROM stage WHERE ref='P05' AND ver=1 AND position=1")
-        d = {'ref': 'P05', 'current': 1, 'title': '本机测试新版', 'disease': '测试',
+        old_stage = scalar(self.db, "SELECT title FROM stage WHERE ref=? AND ver=1 AND position=1", self.ref)
+        d = {'ref': self.ref, 'current': 1, 'title': '本机测试新版', 'disease': '测试',
              'stages': [{'title': '初次', 'body': '# 说明\n入组'}, {'title': '随访', 'body': '虚构测试'}]}
         with self.db:
             self.assertEqual(programs.save_program(self.doc, d)['ver'], 2)
@@ -225,29 +246,30 @@ class Versions(Replica):
         self.failure(programs.save_program, self.patient, d, status=403)
         self.assertEqual(self.patient.enrollment(1)['title'], old['title'])
         self.assertEqual(care.overview(self.doc, {'eid': 1})['stages'][0]['title'], old_stage)
-        self.failure(care.join, self.patient, {'ref': 'P05', 'member': 1, 'ver': 1}, status=409)
-        self.failure(programs.program_state, self.doc, {'ref': 'P05', 'action': 'delete'}, status=409)
+        self.failure(care.join, self.patient, {'ref': self.ref, 'member': 1, 'ver': 1}, status=409)
+        self.failure(programs.program_state, self.doc, {'ref': self.ref, 'action': 'delete'}, status=409)
         with self.db:
-            programs.program_state(self.doc, {'ref': 'P05', 'action': 'archive'})
-        self.assertNotIn('P05', [x['ref'] for x in programs.programs(self.patient)])
+            programs.program_state(self.doc, {'ref': self.ref, 'action': 'archive'})
+        self.assertNotIn(self.ref, [x['ref'] for x in programs.programs(self.patient)])
         self.assertEqual(self.patient.enrollment(1)['ver'], 1)
-        self.failure(care.join, self.patient, {'ref': 'P05', 'member': 1, 'ver': 2})
+        self.failure(care.join, self.patient, {'ref': self.ref, 'member': 1, 'ver': 2})
         with self.db:
-            programs.program_state(self.doc, {'ref': 'P05', 'action': 'restore'})
+            programs.program_state(self.doc, {'ref': self.ref, 'action': 'restore'})
             new = programs.save_program(self.doc, {**d, 'ref': ''})
             programs.program_state(self.doc, {**new, 'action': 'delete'})
-        self.assertEqual(self.count('program'), 9)
+        self.assertEqual(self.count('program'), total)
         self.assertFalse(rows(self.db, 'PRAGMA foreign_key_check'))
 
     def test_editing_only_plan_title_retains_parsed_sections(self):
-        source = programs.get_program(self.doc, {'ref': 'P05'})
+        source = programs.get_program(self.doc, {'ref': self.ref})
         stages = source['versions'][0]['stages']
         edited = [{'title': x['title'], 'body': x['body']} for x in reversed(stages)]
         programs.save_program(self.doc, {**source, 'title': '仅改名', 'stages': edited})
-        result = programs.get_program(self.doc, {'ref': 'P05'})
+        result = programs.get_program(self.doc, {'ref': self.ref})
         self.assertEqual(result['versions'][0]['stages'][0]['sections'], stages[-1]['sections'])
 
     def test_metrics_roundtrip_all_and_invalid_edits(self):
+        total = self.count("metric")
         saved = []
         with self.db:
             for p in programs.programs(self.doc):
@@ -257,16 +279,22 @@ class Versions(Replica):
                 args = {'ref': ref, 'metrics': metrics + [{}]}
                 self.assertEqual(programs.save_metrics(self.doc, args)['count'], len(metrics))
                 self.assertEqual(programs.get_program(self.doc, p)['metrics'], metrics)
-        self.assertEqual(len(saved), 153)
+        self.assertEqual(len(saved), total)
         m = dict(key='value', label='测试', type='number', position=0, enabled=True)
         for mutations in [[m, m], [dict(m, min='3', max='2')], [dict(m, min='nan')], [dict(m, type='enum')]]:
-            self.failure(programs.save_metrics, self.doc, {'ref': 'P05', 'metrics': mutations})
-        self.assertEqual(self.count('metric'), 153)
+            self.failure(programs.save_metrics, self.doc, {'ref': self.ref, 'metrics': mutations})
+        self.assertEqual(self.count('metric'), total)
 
     def test_scale_revision_is_frozen_on_dispatch(self):
         with self.db:
-            tid = self.insert_task('scale', ref='S03', ver=1)
-            new = {'ref': 'S03', 'current': 1, 'kind': 'scale', 'category': 'PHQ-9', 'title': '本机测试量表',
+            scale = library.save_asset(self.doc, {
+                'title': '虚构体验量表', 'kind': 'scale', 'category': 'DEMO9',
+                'questions': [{'label': f'第{i}题', 'options': [{'label': str(n), 'score': n} for n in range(4)]}
+                              for i in range(1, 10)],
+                'alerts': [{'key': 'q9', 'score': 2, 'message': '检查第九题'}],
+            })['ref']
+            tid = self.insert_task('scale', ref=scale, ver=1)
+            new = {'ref': scale, 'current': 1, 'kind': 'scale', 'category': 'DEMO9', 'title': '本机测试量表',
                    'questions': [{'label': '测试', 'options': [{'label': '甲', 'score': 0}, {'label': '乙', 'score': 1}]}]}
             library.save_asset(self.doc, new)
         self.failure(library.save_asset, self.doc, new, status=409)
@@ -278,11 +306,11 @@ class Versions(Replica):
             self.submit(tid, {q['key']: 3 for q in p['questions']})
         info = care.overview(self.doc, {'eid': 1})['assessments'][0]
         self.assertEqual((info['score'], info['revision'], len(info['alerts'])), (27, 1, 1))
-        self.failure(care.dispatch, self.doc, {'kind': 'scale', 'ref': 'S03', 'ver': 1, 'eid': 1,
+        self.failure(care.dispatch, self.doc, {'kind': 'scale', 'ref': scale, 'ver': 1, 'eid': 1,
                                                'confirmed': True}, status=409)
         with self.db:
-            library.set_state(self.doc, {'ref': 'S03', 'action': 'disable'})
-        self.failure(care.dispatch, self.doc, {'kind': 'scale', 'ref': 'S03', 'ver': 2, 'eid': 1, 'confirmed': True})
+            library.set_state(self.doc, {'ref': scale, 'action': 'disable'})
+        self.failure(care.dispatch, self.doc, {'kind': 'scale', 'ref': scale, 'ver': 2, 'eid': 1, 'confirmed': True})
         self.assertEqual(len(self.doc.task(tid)['payload']['questions']), 9)
 
     def test_article_draft_and_published_task(self):
@@ -307,6 +335,7 @@ class Versions(Replica):
         self.assertEqual(scalar(self.db, 'SELECT content FROM document'), '第一版')
 
     def test_document_upload_search_download_and_retry(self):
+        total = self.count('asset')
         raw = '仅读写测试库中的非个人内容'.encode()
         data = {'name': 'example.txt', 'data': base64.b64encode(raw).decode()}
         with self.db:
@@ -317,7 +346,7 @@ class Versions(Replica):
             self.assertEqual(library.set_state(self.doc, dict(result, action='retry'))['state'], '已就绪')
             library.set_state(self.doc, dict(result, action='delete'))
             self.assertEqual(scalar(self.db, 'SELECT count(*) FROM chunks WHERE ref=?', ref), 0)
-        self.assertEqual(self.count('asset'), 13)
+        self.assertEqual(self.count('asset'), total)
         self.assertEqual(self.count('uploaded_library'), 0)
         self.assertFalse(rows(self.db, 'PRAGMA foreign_key_check'))
 

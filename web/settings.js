@@ -52,7 +52,7 @@ export async function openSettings(button) {
   modal('AI 设置', `<form id="model-settings" autocomplete="off">
     <div class="model-tabs" role="radiogroup" aria-label="模型服务">${tabs.join('')}</div>
     <div id="model-fields"></div>
-    <p class="muted space">保存后，两个演示库的医患问答都会发送到所选服务。请只使用可信地址和虚构资料。</p>
+    <p class="muted space">保存后，所有工作库的医患问答都会发送到所选服务。请只使用可信地址和虚构资料。</p>
     ${foot('保存并使用')}
   </form>`)
   const form = $('#model-settings')

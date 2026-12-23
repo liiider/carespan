@@ -46,7 +46,7 @@ function household() {
   ${enrolled.map((x) => `<div class="joined-person"><a href="#${careLink(x.member, x.id)}">${esc(x.name)} ${icon('next', 14)}</a>${button('leave', '退出', 'plain danger', `data-id="${x.id}"`)}</div>`).join('')}
   ${!enrolled.length || can ? button('enroll-start', enrolled.length ? '入组新成员' : '加入方案', 'btn small', `data-ref="${p.ref}"`) : ''}</article>`
   }
-  app.innerHTML = `<main class="gateway home"><header class="between"><div class="tenant"><span class="tenant-mark">${icon('plus', 27)}</span><span><b>默认租户</b><small>患者服务中心</small></span></div>
+  app.innerHTML = `<main class="gateway home"><header class="between"><div class="tenant"><span class="tenant-mark">${icon('plus', 27)}</span><span><b>随桥</b><small>患者服务中心</small></span></div>
  <div class="actions">${button('notices', icon('bell', 19) + (unread ? `<i>${unread}</i>` : ''), 'plain round', 'aria-label="通知"')}${button('logout', '退出登录', 'plain sign-out')}</div></header>
  <section class="family-overview"><h1>家庭健康档案</h1><div class="family-counts">${chip('家庭成员', people.length)}${chip('已入组', active.length)}${chip('管理方案', programs.length)}</div></section>
  <section class="family-section"><div class="between"><h2>家庭成员</h2>${button('member-add', icon('plus', 16) + '添加患者', 'plain')}</div>
@@ -269,7 +269,7 @@ export async function mobile([path, mid, eid, key], current) {
     ['record', 'records', '档案'],
     ['consult', 'chat', 'AI 咨询'],
   ]
-  app.innerHTML = `<div class="patient-shell ${tab === 'consult' ? 'chat-shell' : ''}"><header class="patient-head"><div><a class="brand" href="#family" aria-label="返回家庭档案">${mark}疾病管理</a><button id="patient-name" data-act="member-menu" title="切换成员或项目">${esc(m.name)}${active.length > 1 ? ' · ' + esc(e.title) : ''}</button></div></header>
+  app.innerHTML = `<div class="patient-shell ${tab === 'consult' ? 'chat-shell' : ''}"><header class="patient-head"><div><a class="brand" href="#family" aria-label="返回家庭档案">${mark}随桥</a><button id="patient-name" data-act="member-menu" title="切换成员或项目">${esc(m.name)}${active.length > 1 ? ' · ' + esc(e.title) : ''}</button></div></header>
  <main id="main" class="patient-main">${tab === 'tasks' ? taskPage(data) : tab === 'record' ? recordPage(data) : ''}</main>
  <nav class="tab-bar" id="tab-bar" aria-label="主导航">${tabs.map(([k, i, l]) => `<a role="tab" id="tab-${k}" class="${tab === k ? 'active' : ''}" aria-selected="${tab === k}" href="#${careLink(m.id, e?.id, k)}">${icon(i, 22)}<span>${l}</span></a>`).join('')}</nav></div>`
   if (tab === 'consult') await consult(e, current)

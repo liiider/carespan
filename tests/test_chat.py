@@ -4,11 +4,11 @@ from unittest.mock import patch
 
 import care
 import chat
-import compare
 import evidence
 import library
+import programs
 import workspace
-from catalog import ROOT, j, read, scalar
+from catalog import CATALOG, j, scalar
 from core import Fault, Scope, phone_owner
 
 
@@ -18,7 +18,9 @@ class Assistant(unittest.TestCase):
         self.addCleanup(self.c.close)
         self.doc, self.patient = workspace.demo_scopes(self.c)
         self.unknown = Scope(self.c, phone_owner('13000000002'))
-        self.turns = read(ROOT / 'case/previous-doctor.json')['turns']
+        spec = care.EXPERIENCE
+        self.confirmed = (f'已确认，今天派发问卷。标题：{spec["title"]}。题目：{spec["question"]}'
+                          f'选项：{"、".join(spec["options"])}。')
         with self.c:
             self.ps = chat.new_thread(self.patient, {'eid': 1})
             self.ds = chat.new_thread(self.doc, {'eid': 1})
@@ -32,11 +34,11 @@ class Assistant(unittest.TestCase):
         chunk('回调')
         return '实际回调', {'end': 'stop'}
 
-    def send(self, s, thread, question, engine=None, **args):
+    def send(self, s, thread, question, engine=None, selector=None, **args):
         self.index += 1
         events = []
         msg = dict(thread, content=question, request=str(self.index))
-        chat.respond(s, {**msg, **args}, lambda k, v: events.append((k, v)), engine or self.capture)
+        chat.respond(s, {**msg, **args}, lambda k, v: events.append((k, v)), engine or self.capture, selector)
         self.assertEqual(events[-1][0], 'done')
         text = ''.join(v['text'] for k, v in events if k == 'delta')
         self.assertTrue(text)
@@ -45,10 +47,11 @@ class Assistant(unittest.TestCase):
     def total(self, table='task'):
         return scalar(self.c, 'SELECT count(*) FROM ' + table)
 
-    def test_recorded_doctor_sequence_no_write_before_confirmation(self):
-        self.send(self.doc, self.ds, self.turns[0]['question'])
+    def test_explicit_survey_confirmation_and_retry(self):
+        assets = self.total('asset')
+        self.send(self.doc, self.ds, '能否派发一份单题体验问卷？')
         self.assertEqual(self.total(), 0)
-        question = self.turns[1]['question']
+        question = self.confirmed
         result = self.send(self.doc, self.ds, question, request='confirm')
         self.assertEqual(result[1]['channel'], 'receipt')
         self.assertEqual(result, self.send(self.doc, self.ds, question, request='confirm'))
@@ -57,7 +60,7 @@ class Assistant(unittest.TestCase):
             self.send(self.doc, self.ds, question + '撤销', request='confirm')
         self.assertEqual(self.total(), 1)
         self.assertEqual(self.total('notice'), 1)
-        self.assertEqual(self.total('asset'), 13)
+        self.assertEqual(self.total('asset'), assets)
         self.assertEqual(self.total('document'), 0)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.patient.task(1)['title'], care.EXPERIENCE['title'])
@@ -84,7 +87,7 @@ class Assistant(unittest.TestCase):
         self.assertEqual(self.patient.task(1)['title'], '文字核对')
 
     def test_no_write_for_questions_or_general_assistant(self):
-        question = self.turns[1]['question']
+        question = self.confirmed
         for message in [question.replace('已确认', '未确认'), '不要创建或派发一份问卷', '我能否派发一份单题体验问卷？',
                         '只需要说明，不派发', question.replace('今天', '明天'), '请给全体成员群发体验问卷']:
             self.send(self.doc, self.ds, message)
@@ -121,6 +124,11 @@ class Assistant(unittest.TestCase):
         self.assertEqual(len(chat.list_threads(self.patient, {'eid': 1})), 1)
 
     def test_record_and_extract_only_explicit_values(self):
+        with self.c:
+            programs.save_metrics(self.doc, {'ref': self.doc.enrollment(1)['program'], 'metrics': [
+                dict(key=f'field_{i}', label=key, unit=unit, type='number', position=i, enabled=1)
+                for i, (key, unit) in enumerate([('CEA', 'ng/mL'), ('CYFRA21-1', 'ng/mL'), ('DLCO 占预计值', '%')])
+            ]})
         sample = '记录：只应保留于本机的原文\nCEA：3 ng/mL\nCYFRA21-1：3\nDLCO 占预计值：10%\nDLCO 占预计值：20%'
         self.send(self.doc, self.ds, sample)
         self.assertEqual(self.total('document'), 0)
@@ -149,19 +157,20 @@ class Assistant(unittest.TestCase):
         self.assertEqual(self.total(), 0)
 
     def test_queries_follow_data_changes_and_mask_personal_fields(self):
-        question = '虚构测试小满 LOCAL-DEMO-01 13000000001 联系人a@example.org，邮箱b@example.com后面是中文，最近的问卷选择了什么？'
+        question = '虚构成员小桥 LOCAL-DEMO-01 13000000001 联系人a@example.org，邮箱b@example.com后面是中文，最近的问卷选择了什么？'
         self.send(self.patient, self.ps, question)
         with self.c:
             tid = workspace.example_dispatch(self.doc, 1)
             care.submission(self.patient, {'id': tid, 'answers': {'q1': 1}})
         self.send(self.patient, self.ps, '我上次选了哪项？')
-        for sensitive in ('虚构测试小满', 'LOCAL-DEMO-01', '13000000001', 'a@example.org', 'b@example.com'):
+        for sensitive in ('虚构成员小桥', 'LOCAL-DEMO-01', '13000000001', 'a@example.org', 'b@example.com'):
             self.assertNotIn(sensitive, j(self.calls))
         self.assertNotIn('需要更大字体', j(self.calls[0]))
         self.assertIn('需要更大字体', j(self.calls[1]))
         self.assertNotIn('个人复诊预约', j(self.calls[1]))
         self.assertEqual(len(self.calls[1]), 4)
 
+    @unittest.skipUnless(CATALOG.is_file(), "需要扩展资料库")
     def test_program_and_library_scope(self):
         message, refs = evidence.prepare(self.doc, None, '肺癌全病程管理有哪些阶段？')
         self.assertIn('12. 随访与长期管理', j(message))
@@ -177,20 +186,26 @@ class Assistant(unittest.TestCase):
         source = evidence.sources(self.patient, self.patient.enrollment(1), question)
         self.assertEqual([x['place'] for x in source], ['12'])
 
-    def test_same_system_prompt_and_question_across_modes(self):
-        for tag, actor, eid, q in compare.build_cases():
-            if tag.startswith('C'):
-                break
-            prompts = []
-            sample = read(ROOT / 'case' / ('patient-' + tag[1] + '.json'))
-            for mode in evidence.MODES:
-                messages, _ = evidence.prepare(actor, eid, q, mode=mode)
-                prompts.append(messages[0]['content'])
-                body = json.loads(messages[-1]['content'])
-                self.assertEqual(body['用户提问'], sample['question'])
-                self.assertNotIn(sample['answer'], messages[-1]['content'])
-                if mode not in ('facts', 'combined'):
-                    self.assertEqual(body['当前资料']['系统记录'], '未提供')
-                if mode not in ('knowledge', 'combined') or tag != 'Q1':
-                    self.assertEqual(body['当前资料']['参考摘录'], '未提供')
-            self.assertEqual(len(set(prompts)), 1)
+    def test_capability_question_excludes_patient_data_and_history(self):
+        with self.c:
+            tid = workspace.example_dispatch(self.doc, 1)
+            care.submission(self.patient, {'id': tid, 'answers': {'q1': 0}})
+        self.send(self.doc, self.ds, '上一轮只查我的任务')
+        question = '能否派发一份不计分的体验问卷？只回答功能，不执行。'
+        _, ctx = self.send(self.doc, self.ds, question, selector=lambda *_: self.fail('不需要选工具'))
+        self.assertEqual(ctx['tools'], [])
+        self.assertEqual(len(self.calls[-1]), 2)
+        data = json.loads(self.calls[-1][-1]['content'])
+        self.assertEqual(data['用户提问'], question)
+        self.assertNotIn('能看清', j(data))
+        self.assertNotIn('当前项目', j(data))
+        self.assertEqual(self.total(), 1)
+        _, ctx = self.send(self.doc, self.ds, '仅说明功能，派发问卷。')
+        self.assertEqual(ctx['channel'], 'model')
+        self.assertEqual(self.total('action_request'), 0)
+
+    def test_local_draft_does_not_load_generation_history(self):
+        with patch.object(chat, 'recent_history', side_effect=AssertionError):
+            self.send(self.doc, self.ds, '派发一份体验问卷')
+            self.send(self.doc, self.ds, '确认派发')
+        self.assertFalse(self.calls)

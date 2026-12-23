@@ -16,7 +16,6 @@ node_modules/
 *.pdf
 local-model.json
 demo-model.json
-thoracic-private/
-reference-*/
-replica-runtime/
-00-明天从这里继续.md
+.carespan/
+.carespan.local.json
+00-*.md

@@ -195,7 +195,7 @@ def set_state(s, d):
             return {'deleted': ref}
         require(action == 'retry', '操作无效')
         data = scalar(c, 'SELECT content FROM uploaded_library WHERE ref=?', ref)
-        require(data, '原版页区快照仅供复刻，无法从本机重新生成。可上传授权的本地文件单独解析。')
+        require(data, '此文献缺少可重新解析的文件。可上传授权的本地文件单独解析。')
         return parse_upload(c, ref, a['title'], a['filename'], data)
     state_map = {'article': {'archive': '已归档', 'restore': '已发布'}, 'scale': {'disable': '停用', 'enable': '启用'}}
     choice(action, state_map[a['kind']], '操作')

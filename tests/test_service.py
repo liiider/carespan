@@ -193,6 +193,8 @@ class Service(unittest.TestCase):
 
     def test_invalid_form_types_do_not_write(self):
         doc, patient = self.login('doctor'), self.login('patient')
+        before = self.call('/api/doctor/home', cookie=doc)[2]['programs']
+        assets = self.call('/api/doctor/library', cookie=doc)[2]
         for path, data, actor in [
             ('/api/doctor/dispatch', {'kind': [], 'eid': 1}, doc),
             ('/api/patient/join', {'member': 1, 'ref': ['P05']}, patient),
@@ -209,8 +211,8 @@ class Service(unittest.TestCase):
         ]:
             with self.subTest(path=path):
                 self.assertIn(self.call(path, data, actor)[0], [400, 403, 404, 409])
-        self.assertEqual(len(self.call('/api/doctor/home', cookie=doc)[2]['programs']), 9)
-        self.assertEqual(len(self.call('/api/doctor/library', cookie=doc)[2]), 13)
+        self.assertEqual(self.call('/api/doctor/home', cookie=doc)[2]['programs'], before)
+        self.assertEqual(self.call('/api/doctor/library', cookie=doc)[2], assets)
 
     def test_event_stream_reload_and_model_error(self):
         cookie = self.login('patient')

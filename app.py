@@ -248,7 +248,7 @@ def public_model(cfg):
 
 
 def identity(path, provider):
-    return {'app': 'disease-management-replica', 'workspace': Path(path).stem, 'ai': public_model(provider)}
+    return {'app': 'carespan', 'workspace': Path(path).stem, 'ai': public_model(provider)}
 
 
 def same_server(path, port, provider=None):
@@ -271,10 +271,10 @@ def show_links(port, launch):
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description='疾病管理医患双端 · 本地复刻')
+    parser = argparse.ArgumentParser(description='随桥 CareSpan · 医患随访')
     parser.add_argument('--port', type=int, default=8876)
     parser.add_argument('--db', default='main', help='工作库名称。已存在则继续使用')
-    parser.add_argument('--initial', choices=['empty', 'joined', 'answered'], default='answered')
+    parser.add_argument('--initial', choices=['empty', 'joined', 'pending', 'answered'], default='pending')
     parser.add_argument('--open', action='store_true')
     parser.add_argument('--local-model', action='store_true', help='仅使用已有局域网模型')
     args = parser.parse_args()
@@ -289,13 +289,13 @@ def main():
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
             if same_server(path, args.port, provider):
-                print('本机复刻服务已经运行，继续使用同一工作库。')
+                print('随桥已经运行，继续使用同一工作库。')
                 show_links(args.port, args.open)
                 return
             parser.error(f'端口 {args.port} 已被占用，请用 --port 指定其他端口')
         raise
     with server:
-        print('仅供本机虚构数据对照 · Ctrl+C 退出', path, flush=True)
+        print('随桥 CareSpan · 仅限虚构数据 · Ctrl+C 退出', path, flush=True)
         print('问答服务', provider.get('provider', 'local'), provider['model'], flush=True)
         show_links(server.server_port, args.open)
         try:

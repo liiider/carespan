@@ -34,7 +34,7 @@ function promptEmpty(a) {
   const sample = a.eid ? '这个项目目前有哪些未完成的任务？' : '知识空间有哪些文献和量表？'
   return `<section class="assistant-empty"><div class="ai-emblem">${icon('assistant', 30)}</div><h2>${a.eid ? '患者 AI 助手' : '医生助手'}</h2>
  <p>${a.eid ? '可核对此次入组的资料、任务和阶段，或派发问卷。' : '可查询管理方案、文献指南与量表。'}</p>
- <div class="ai-prompts">${[sample, a.eid ? '核对最近一次问卷的题目和选择' : '肺癌全病程管理有哪些阶段？', a.eid ? '请派发一份单题体验问卷' : '请查找隐睾诊疗专家共识的来源'].map((q) => button('quick-ai', q, 'prompt', `data-q="${esc(q)}"`)).join('')}</div></section>`
+ <div class="ai-prompts">${[sample, a.eid ? '核对最近一次问卷的题目和选择' : '有哪些管理方案？', a.eid ? '请派发一份单题体验问卷' : '知识空间有哪些患教文章？'].map((q) => button('quick-ai', q, 'prompt', `data-q="${esc(q)}"`)).join('')}</div></section>`
 }
 function toolCard(call) {
   const pending = call.duration_ms == null

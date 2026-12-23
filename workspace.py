@@ -4,7 +4,8 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from catalog import CATALOG, HERE, ROOT, RUNTIME, connect, j, read, scalar
+from catalog import CATALOG, HERE, ROOT, RUNTIME, connect, j, read, scalar, setup
+from programs import save_program
 from care import EXPERIENCE, add_member, dispatch, join, submission
 from core import ARCHIVE_PROGRAM, DEMO_MOBILE, DOCTOR, Scope, phone_owner
 
@@ -15,42 +16,57 @@ def demo_scopes(c):
     return Scope(c, DOCTOR), Scope(c, phone_owner(DEMO_MOBILE))
 
 
-def create_case(c):
+def create_case(c, program):
     _, p = demo_scopes(c)
-    mid = add_member(p, {'name': '虚构测试小满', 'mrn': 'LOCAL-DEMO-01', 'sex': '其他'})['id']
-    return join(p, {'member': mid, 'ref': ARCHIVE_PROGRAM, 'ver': 1})['eid']
+    mid = add_member(p, {'name': '虚构成员小桥', 'mrn': 'LOCAL-DEMO-01', 'sex': '其他'})['id']
+    return join(p, {'member': mid, **program})['eid']
 
 
 def example_dispatch(s, eid):
     return dispatch(s, {**EXPERIENCE, 'eid': eid, 'kind': 'survey', 'confirmed': True})['id']
 
 
-def replay_stage(c, eid):
+def load_journey(c, eid):
     observed = read(ROOT / 'case/previous-doctor.json')
     c.execute('UPDATE enrollment SET stage=1,snapshot=1 WHERE id=? AND program=? AND ver=1', (eid, ARCHIVE_PROGRAM))
     c.executemany('INSERT INTO decision(eid,title,reason,basis) VALUES(?,?,?,?)',
                   [(eid, title, reason, basis) for title, reason, basis in observed['decisions']])
     c.execute("UPDATE job SET details=? WHERE eid=? AND kind='旅程更新'",
-              (j({'来源': '12 月 21 日虚构成员快照', '旅程版本': 'v7', '关键信息': 4, '已溯源': 4,
-                  '说明': '仅重放观察到的阶段与推荐。无法由问卷推断阶段。'}), eid))
+              (j({'来源': '虚构成员旅程', '旅程版本': 'v7', '关键信息': 4, '已溯源': 4,
+                  '说明': '阶段与推荐来自预设资料，问卷结果不改变阶段。'}), eid))
     c.execute('DELETE FROM notice WHERE eid=?', (eid,))
 
 
 def populate(c, initial):
-    if initial not in ('empty', 'joined', 'answered'):
+    if initial not in ('empty', 'joined', 'pending', 'answered'):
         raise ValueError(initial)
-    with closing(sqlite3.connect(CATALOG.as_uri() + '?mode=ro', uri=True)) as source:
-        source.backup(c)
+    imported = CATALOG.is_file()
+    if imported:
+        with closing(sqlite3.connect(CATALOG.as_uri() + '?mode=ro', uri=True)) as source:
+            source.backup(c)
+    else:
+        setup(c)
     c.executescript((HERE / 'schema.sql').read_text(encoding='utf-8'))
     with c:
         c.executemany('INSERT INTO meta VALUES(?,?)', [('schema', SCHEMA_VERSION), ('initial', initial)])
-        if initial != 'empty':
-            eid = create_case(c)
+        doc, patient = demo_scopes(c)
+        if imported:
+            program = {'ref': ARCHIVE_PROGRAM, 'ver': 1}
+        else:
+            program = save_program(doc, {
+                'title': '随桥 · 随访体验', 'disease': '虚构演示',
+                'description': '医生派发问卷，患者提交后可在两端查看记录。',
+                'stages': [{'title': '首次随访', 'body': '# 随访安排\n请在任务中填写体验问卷，反馈文字是否清晰。'}],
+            })
+        if initial == 'empty':
+            return
+        eid = create_case(c, program)
+        if initial in ('pending', 'answered'):
+            tid = example_dispatch(doc, eid)
             if initial == 'answered':
-                doc, patient = demo_scopes(c)
-                tid = example_dispatch(doc, eid)
                 submission(patient, {'id': tid, 'answers': {'q1': 0}})
-                replay_stage(c, eid)
+                if imported:
+                    load_journey(c, eid)
 
 
 def memory(initial='answered'):

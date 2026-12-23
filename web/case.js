@@ -102,7 +102,7 @@ function detailBody() {
  <section class="plan-board"><div><h2>当前阶段计划</h2><p class="muted">基于方案 v${e.ver}</p></div>${stage ? badge('阶段 ' + stage.position + ' · ' + stageName(e), 'good') : badge('尚无阶段计划')}</section>
  <div class="case-grid">
  <section class="card span-2">${head('决策与依据', data.decisions.length)}
- ${data.decisions.length ? `<p class="muted">虚构成员原版展示快照，仅供交互核对。</p>${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}` : empty('尚无阶段计划')}</section>
+ ${data.decisions.length ? `<p class="muted">虚构演示数据，仅用于查看随访流程。</p>${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}` : empty('尚无阶段计划')}</section>
  <section class="card span-2">${head('随访计划')}<p class="muted">${stage ? '当前阶段没有患者随访安排。' : '暂无随访安排。'}</p></section>
  <section class="card span-2">${head('观测指标', data.metrics.length, active ? button('reextract', '重新抽取', 'btn small') : '')}
  <p class="muted">有记录 ${recorded.size} 项 · 未记录 ${data.metrics.length - recorded.size} 项</p>
@@ -112,7 +112,7 @@ function detailBody() {
  <details class="card span-2"><summary>方案阶段 · 共 ${data.stages.length} 个</summary>
  <ol class="case-stages">${data.stages.map((x) => `<li class="${x.position === e.stage ? 'here' : ''}">${esc(x.title)}</li>`).join('')}</ol></details>
  <section class="card span-2">${head('患者旅程', e.stage ? 1 : 0)}
- ${e.snapshot ? `<p class="muted">v7 · 基于方案 v${e.ver} · 关键信息 4 · 已溯源 4</p><div class="journey-step"><b>${stageName(e)}</b><p class="muted">入组后的阶段快照，原站生成机制未确认。</p></div>` : '<p class="muted">患者旅程为空</p>'}
+ ${e.snapshot ? `<p class="muted">v7 · 基于方案 v${e.ver} · 关键信息 4 · 已溯源 4</p><div class="journey-step"><b>${stageName(e)}</b><p class="muted">阶段由演示资料预设。</p></div>` : '<p class="muted">患者旅程为空</p>'}
  ${data.documents.length ? `<div class="journey-step"><b>原始文档</b>${docs(data.documents.slice(0, 4))}</div>` : ''}</section>
  </div></div>`
 }
@@ -174,7 +174,7 @@ actions['decision-basis'] = (b) => {
   const x = data.decisions[+b.dataset.i]
   modal(
     '决策与依据',
-    `<p class="muted">授权虚构档案的原版可见内容。只看到依据数量，未取得隐藏引用详情。</p><p class="prose space">${decisionText(x.title)}</p><p class="prose space">${decisionText(x.reason)}</p><p class="muted space">${esc(x.basis)}</p>`,
+    `<p class="muted">演示档案只记录了依据数量，未附引用明细。</p><p class="prose space">${decisionText(x.title)}</p><p class="prose space">${decisionText(x.reason)}</p><p class="muted space">${esc(x.basis)}</p>`,
   )
 }
 actions['end-care'] = () =>

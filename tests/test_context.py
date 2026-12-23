@@ -3,21 +3,16 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
-import model
-
 import chat
 import evidence
+import model
 import workspace
-from catalog import PRIVATE, j, read, scalar
+from catalog import CATALOG, PRIVATE, j, read, scalar
 from care import dispatch
 from core import Fault
 
 
-class Context(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.q = read(PRIVATE / 'context-20261222' / 'questions.json')
-
+class ContextCase(unittest.TestCase):
     def setUp(self):
         self.c = workspace.memory()
         self.addCleanup(self.c.close)
@@ -28,6 +23,99 @@ class Context(unittest.TestCase):
         messages, refs = evidence.prepare(actor, 1, question, items)
         data = json.loads(messages[-1]['content'])['当前资料']
         return data['系统记录'], j(data['参考摘录']), refs
+
+
+class Tools(ContextCase):
+    def test_survey_context_is_scoped_to_role_and_submission(self):
+        q = '仅核对体验问卷的档案，提交了几次，选了什么？'
+        doctor, _, _ = self.turn(self.doc, q)
+        patient, _, links = self.turn(self.patient, q)
+        for data in (doctor, patient):
+            self.assertEqual(data['提交次数'], 1)
+            self.assertEqual(len(data['档案摘要']), 2)
+            self.assertEqual(data['最近填答记录'][0]['作答'][0]['选择'], '能看清')
+        self.assertEqual({d['来源类型'] for d in doctor['档案详情']}, {'questionnaire', 'task_record'})
+        self.assertIn('需要更大字体', j(doctor))
+        self.assertNotIn('档案详情', patient)
+        self.assertNotIn('需要更大字体', j(patient))
+        self.assertFalse(links)
+
+    def test_general_assistant_only_offers_shared_sources(self):
+        def select(q, previous, tools):
+            self.assertEqual(set(tools), {'get_program_guideline', 'search_health_articles', 'search_knowledge_base'})
+            return {'names': []}
+        self.assertEqual(chat.plan_reads(self.doc, None, '有哪些管理方案？', [], select), {'names': []})
+
+    def test_tool_events_are_real_scoped_and_replay_does_not_read_again(self):
+        def select(q, previous, names):
+            self.assertNotIn('虚构成员小桥', q)
+            self.assertIn('get_record_entry', names)
+            return {'names': ['get_record_entry']}
+
+        def reply(messages, write):
+            self.assertNotIn('虚构成员小桥', j(messages))
+            write('已核对')
+            return '已核对', {'end': 'stop'}
+        with self.c:
+            conv = chat.new_thread(self.doc, {'eid': 1})
+        req = {**conv, 'content': '虚构成员小桥，请核对体验问卷的档案和选择', 'request': 'r1'}
+        events = []
+        chat.respond(self.doc, req, lambda k, v: events.append((k, v)), reply, select)
+        tools = events[-1][1]['context']['tools']
+        self.assertEqual([v['name'] for k, v in events if k == 'tool_start'],
+                         ['get_patient_profile', 'get_record_entry', 'get_record_entry'])
+        self.assertEqual([v for k, v in events if k == 'tool_end'], tools)
+        self.assertEqual([v['seq'] for v in tools], [1, 2, 3])
+        self.assertTrue(all('duration_ms' in t and not t['error'] for t in tools))
+        seen = []
+        chat.respond(self.doc, req, lambda k, v: seen.append(k), reply, lambda *a: self.fail('重复查询'))
+        self.assertEqual(seen, ['delta', 'done'])
+        saved = chat.thread(self.doc, conv)
+        self.assertEqual(saved['messages'][-1]['context']['tools'], tools)
+        with self.assertRaises(Fault):
+            chat.thread(self.patient, conv)
+        with self.c:
+            other = chat.new_thread(self.patient, {'eid': 1})
+        events.clear()
+        chat.respond(self.patient, {**other, 'content': '这份问卷选了什么？', 'request': 'p1'},
+                     lambda k, v: events.append((k, v)), reply, lambda *a: self.fail('患者不调用医生工具'))
+        self.assertEqual([k for k, v in events], ['delta', 'done'])
+        self.assertNotIn('tools', events[-1][1]['context'])
+
+    def test_model_cannot_pick_another_patient_or_execute_an_operation(self):
+        def tool(name, arguments='{}'):
+            return {'function': {'name': name, 'arguments': arguments}}
+
+        class Response:
+            @staticmethod
+            def read():
+                return j({'choices': [{'message': {'tool_calls': [
+                    tool('get_patient_profile', '{"patient_id":999}'), tool('dispatch'), tool('read'),
+                    tool('get_patient_profile', []), tool('get_patient_profile', None),
+                    tool('get_program_guideline'), tool('get_program_guideline')
+                ]}}]})
+
+        @contextmanager
+        def safe(cfg, spec, timeout):
+            self.assertFalse(spec['stream'])
+            self.assertEqual(len(spec['tools']), 2)
+            yield Response()
+
+        with patch.object(model, 'connection', safe):
+            output = model.select_tools('只核对', [], {'get_patient_profile': '查档案',
+                                                     'get_program_guideline': '查本次方案'}, cfg={'model': 'test'})
+        self.assertEqual(output['names'], ['get_program_guideline'])
+        self.assertNotIn('999', j(output))
+        self.assertEqual(scalar(self.c, 'SELECT count(*) FROM task'), 1)
+
+
+class ExtendedContext(ContextCase):
+    @classmethod
+    def setUpClass(cls):
+        questions = PRIVATE / 'context-20261222' / 'questions.json'
+        if not CATALOG.is_file() or not questions.is_file():
+            raise unittest.SkipTest('需要扩展资料库及其问题集')
+        cls.q = read(questions)
 
     def test_patient_stage_projection_and_history(self):
         facts, src, links = self.turn(self.patient, self.q['P1'])
@@ -125,67 +213,6 @@ class Context(unittest.TestCase):
             self.assertEqual([int(r['place']) for r in refs], expect)
             self.assertIn('阶段目标', src)
         self.assertFalse(self.turn(self.doc, self.q['D5'])[2])
-
-    def test_tool_events_are_real_scoped_and_replay_does_not_read_again(self):
-        def select(q, previous, names):
-            self.assertNotIn('虚构测试小满', q)
-            self.assertIn('get_record_entry', names)
-            return {'names': ['get_record_entry']}
-
-        def reply(messages, write):
-            self.assertNotIn('虚构测试小满', j(messages))
-            write('已核对')
-            return '已核对', {'end': 'stop'}
-        with self.c:
-            conv = chat.new_thread(self.doc, {'eid': 1})
-        req = {**conv, 'content': '虚构测试小满，' + self.q['D2'], 'request': 'r1'}
-        events = []
-        chat.respond(self.doc, req, lambda k, v: events.append((k, v)), reply, select)
-        tools = events[-1][1]['context']['tools']
-        self.assertEqual([v['name'] for k, v in events if k == 'tool_start'],
-                         ['get_patient_profile', 'get_record_entry', 'get_record_entry'])
-        self.assertEqual([v for k, v in events if k == 'tool_end'], tools)
-        self.assertEqual([v['seq'] for v in tools], [1, 2, 3])
-        self.assertTrue(all('duration_ms' in t and not t['error'] for t in tools))
-        seen = []
-        chat.respond(self.doc, req, lambda k, v: seen.append(k), reply, lambda *a: self.fail('重复查询'))
-        self.assertEqual(seen, ['delta', 'done'])
-        saved = chat.thread(self.doc, conv)
-        self.assertEqual(saved['messages'][-1]['context']['tools'], tools)
-        with self.assertRaises(Fault):
-            chat.thread(self.patient, conv)
-        with self.c:
-            other = chat.new_thread(self.patient, {'eid': 1})
-        events.clear()
-        chat.respond(self.patient, {**other, 'content': self.q['P3'], 'request': 'p1'},
-                     lambda k, v: events.append((k, v)), reply, lambda *a: self.fail('患者不调用医生工具'))
-        self.assertEqual([k for k, v in events], ['delta', 'done'])
-        self.assertNotIn('tools', events[-1][1]['context'])
-
-    def test_model_cannot_pick_another_patient_or_execute_an_operation(self):
-        def tool(name, arguments='{}'):
-            return {'function': {'name': name, 'arguments': arguments}}
-
-        class Response:
-            @staticmethod
-            def read():
-                return j({'choices': [{'message': {'tool_calls': [
-                    tool('get_patient_profile', '{"patient_id":999}'), tool('dispatch'), tool('read'),
-                    tool('get_program_guideline'), tool('get_program_guideline')
-                ]}}]})
-
-        @contextmanager
-        def safe(cfg, spec, timeout):
-            self.assertFalse(spec['stream'])
-            self.assertEqual(len(spec['tools']), 2)
-            yield Response()
-
-        with patch.object(model, 'connection', safe):
-            output = model.select_tools('只核对', [], {'get_patient_profile': '查档案',
-                                                     'get_program_guideline': '查本次方案'})
-        self.assertEqual(output['names'], ['get_program_guideline'])
-        self.assertNotIn('999', j(output))
-        self.assertEqual(scalar(self.c, 'SELECT count(*) FROM task'), 1)
 
     def test_new_version_does_not_replace_this_local_enrollment(self):
         self.c.execute("INSERT INTO version(ref,ver,label,title) VALUES('P05',2,'v2','新名称')")
