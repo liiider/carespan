@@ -8,6 +8,7 @@ import { kinds } from './records.js'
 let filter = 'pending'
 let search = ''
 let chip = '全部'
+let onDate = ''
 const chips = {
   全部: () => true,
   优先: x => x.priority,
@@ -23,7 +24,8 @@ function planRow(x) {
 function row(t) {
   const received = t.bucket === 'submitted'
   const overdue = t.bucket === 'overdue'
-  const status = received ? badge('已提交', 'good') : overdue ? badge('已逾期', 'bad') : badge('今日待交', 'due')
+  const status = received ? badge('已提交', 'good') : overdue ? badge('已逾期', 'bad')
+    : t.forwarded_at ? badge('等患者提交', 'due') : badge(t.link_expires ? '待转发' : '需生成链接', 'warn')
   const date = received ? t.submitted.slice(0, 16) : t.due
   return `<a class="follow-row" href="#case/${t.eid}/workbench" data-task="${t.id}">
     <span class="follow-patient"><b>${esc(t.name)}</b><small>${esc(t.mrn || t.code)}</small></span>
@@ -45,14 +47,13 @@ export async function workbench(current, frame) {
   const linked = new Set(todos.map(x => x.task))
   const groups = {
     pending: ['待处理', todos.filter(x => !x.resolved_at)],
-    today: ['今日应发', [...due_plans, ...tasks.filter(x => x.bucket === 'today')]],
+    today: ['今日应发', [...due_plans, ...tasks.filter(x => x.bucket === 'today' && !x.forwarded_at)]],
+    waiting: ['患者待交', tasks.filter(x => x.bucket === 'today' && x.forwarded_at)],
     overdue: ['已逾期', tasks.filter(x => x.bucket === 'overdue')],
-    submitted: ['已办结', [
-      ...todos.filter(x => x.resolved_at >= cutoff),
-      ...tasks.filter(x => x.bucket === 'submitted' && !linked.has(x.id)),
-    ].sort((a, b) => (b.resolved_at || b.submitted).localeCompare(a.resolved_at || a.submitted))],
+    submitted: ['近七天办结', todos.filter(x => x.resolved_at >= cutoff).sort((a,b) => b.resolved_at.localeCompare(a.resolved_at))],
+    previous: ['历史提交', tasks.filter(x => x.bucket === 'submitted' && !linked.has(x.id))],
   }
-  const counters = Object.entries(groups).map(([key, [label, items]]) =>
+  const counters = Object.entries(groups).slice(0, 4).map(([key, [label, items]]) =>
     `<button type="button" class="card follow-counter" data-filter="${key}">
       <span>${label}</span><strong>${items.length}</strong></button>`)
   frame('workbench', `<section class="catalog workbench">
@@ -65,7 +66,12 @@ export async function workbench(current, frame) {
       <div class="follow-tools"><div class="row"><h2 id="follow-heading"></h2>
         <div class="todo-filter" role="group" aria-label="待办筛选">${Object.keys(chips).map(k =>
           `<button type="button" data-chip="${k}">${k}</button>`).join('')}</div></div>
-        ${searchBox('follow-search', '姓名、编号、方案或任务', search)}
+        ${searchBox('follow-search', '姓名、编号、方案、任务或状态', search)}
+      </div>
+      <div class="follow-history">
+        <label>日期 <input type="date" aria-label="按事项日期筛选" value="${esc(onDate)}"></label>
+        <button type="button" data-filter="submitted">近七天办结 <strong>${groups.submitted[1].length}</strong></button>
+        ${groups.previous[1].length ? `<button type="button" data-filter="previous">历史提交 ${groups.previous[1].length}</button>` : ''}
       </div>
       <div id="follow-results"></div>
       <footer class="follow-footer"><span id="follow-count" role="status"></span></footer>
@@ -81,6 +87,7 @@ export async function workbench(current, frame) {
   const buttons = document.querySelectorAll('.todo-filter button')
   const input = $('#follow-search')
   function update() {
+    if (!groups.previous[1].length && filter === 'previous') filter = 'pending'
     const [label, items] = groups[filter]
     for (const b of filters) b.setAttribute('aria-pressed', filter === b.dataset.filter)
     for (const b of buttons) b.setAttribute('aria-pressed', chip === b.dataset.chip)
@@ -88,12 +95,14 @@ export async function workbench(current, frame) {
     $('#follow-heading').textContent = label
     const q = search.trim().toLowerCase()
     const results = items.filter(x => (filter !== 'pending' || chips[chip](x)) &&
-      [x.name, x.mrn, x.code, x.title, x.program, x.content, x.question].some(v => v?.toLowerCase().includes(q)))
+      (!onDate || (x.resolved_at || x.submitted || x.due || x.created).slice(0, 10) === onDate) &&
+      [x.name, x.mrn, x.code, x.title, x.program, x.content, x.question, x.state].some(v => v?.toLowerCase().includes(q)))
     $('#follow-results').innerHTML = results.map(x => x.bucket ? row(x) : x.reasons ? todoRow(x) : planRow(x)).join('') ||
-      empty(q ? '无匹配结果' : '暂无' + label + '事项')
+      empty(q || onDate ? '无匹配结果' : '暂无' + label + '事项')
     $('#follow-count').textContent = '共 ' + results.length + ' 项'
   }
   input.oninput = () => { search = input.value; update() }
+  $('.follow-history input').onchange = e => { onDate = e.target.value; update() }
   for (const b of filters) b.onclick = () => { filter = b.dataset.filter; chip = '全部'; update() }
   for (const b of buttons) b.onclick = () => { chip = b.dataset.chip; update() }
   update()

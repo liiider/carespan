@@ -218,15 +218,18 @@ def workbench(s, _):
     today = day()
     tasks = rows(s.db, """
         SELECT t.id,t.eid,t.title,t.kind,t.due,t.submitted,m.name,m.mrn,m.code,coalesce(v.title,p.title) AS program,
+               l.forwarded_at,l.expires AS link_expires,
                CASE WHEN t.submitted IS NOT NULL THEN 'submitted'
                     WHEN t.due < ?1 THEN 'overdue' ELSE 'today' END AS bucket
         FROM task t JOIN enrollment e ON e.id=t.eid
         JOIN member m ON m.id=e.member JOIN program p ON p.ref=e.program JOIN version v ON v.ref=e.program AND v.ver=e.ver
+        LEFT JOIN task_link l ON l.task=t.id AND l.eid=t.eid AND l.member=e.member
+          AND l.revoked_at IS NULL AND l.consumed_at IS NULL AND l.expires>?2
         WHERE e.state='在管' AND t.terminated IS NULL AND t.termination_reason IS NULL
           AND ((t.submitted IS NULL AND t.due <> '' AND t.due <= ?1)
                OR substr(t.submitted,1,10) BETWEEN date(?1,'-6 days') AND ?1)
         ORDER BY t.submitted IS NOT NULL, t.submitted DESC, t.due, t.id DESC
-    """, today)
+    """, today, stamp())
     applications = invites(s, {}, submitted=True)
     due = rows(s.db, """SELECT f.*,m.name,m.code,m.mrn,v.title AS program FROM followup_plan f
         JOIN enrollment e ON f.eid=e.id AND f.member=e.member JOIN member m ON m.id=f.member

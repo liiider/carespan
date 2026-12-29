@@ -1598,6 +1598,15 @@
 .follow-tools h2 { font-size: 18px; }
 .follow-tools .search { min-width: 0; width: min(42%, 326px); background: var(--surface-subtle); height: 42px; }
 .follow-tools [hidden] { display: none; }
+.follow-history { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 20px 12px; font-size: 13px; color: var(--muted); }
+.follow-history label { display: flex; gap: 8px; align-items: center; margin-right: auto; min-width: 0; }
+.follow-history input { width: 144px; font-size: 13px; min-height: 34px; padding: 5px 8px; }
+.follow-history button { padding: 8px 10px; border-radius: 10px; color: var(--dark); }
+.follow-history button:is(:hover,[aria-pressed=true]) { background: var(--brand-tint); }
+@media (max-width: 620px) {
+  .follow-history { padding-inline: 14px; gap: 2px; }
+  .follow-history button, .follow-history input { min-height: 44px; }
+}
 .follow-row {
   display: grid;
   grid-template-columns: 1fr 1.6fr 1.5fr 1.13fr .8fr 78px;

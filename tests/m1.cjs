@@ -108,8 +108,8 @@ async function review(d, item, rebind = false) {
 }
 
 async function claim(p) {
-  await click(p, '刷新确认状态')
-  await visible(p, '绑定成功')
+  // 原页面保持前台时无需手动刷新，自动领取后重开免登录。
+  await p.getByText('绑定成功', { exact: true }).waitFor({ timeout: 10000 })
   await snap(p, '绑定成功', [320, 390])
   await p.getByText('进入咨询').click()
   await p.locator('#ask').waitFor()

@@ -9,11 +9,13 @@ const taskPage = location.pathname.startsWith('/t/')
 const token = location.pathname.slice(taskPage ? 3 : '/invite/'.length)
 const confirmSheet = document.querySelector('#handoff-dialog')
 let clearFiles = () => {}
+let claimTimer
 const assistant = doctor + '的 AI 助手'
 const unbindButton = '<button type="button" class="text-action" id="unbind">解除本机绑定</button>'
 const errorLine = '<p class="error" role="alert" hidden></p>'
 const dialog = document.querySelector('#unbind-dialog')
 const main = (content, cls = '') => {
+  clearTimeout(claimTimer)
   clearFiles()
   confirmSheet.close()
   confirmSheet.replaceChildren()
@@ -42,6 +44,7 @@ function notice(title, message, symbol = 'lock', extra = '') {
 
 function failure(error) {
   if (taskPage && error.status === 410) return finishTask(false)
+  if (taskPage && error.status === 401) return notice(doctor, error.message)
   if (error.status === 401) return notice(assistant, '请先联系医生完成身份绑定')
   if (error.status === 410) return notice(doctor, '邀请已失效，请联系医生', 'clock')
   if (consult && [404, 409].includes(error.status)) {
@@ -107,6 +110,14 @@ function waiting(data) {
     <span class="status-icon">${icon('clock', 32)}</span><h1>等待医生确认</h1>
     <p>核对码</p><strong class="pair-code">${esc(data.pair_code)}</strong>
     <button class="btn wide" id="retry">刷新确认状态</button>${errorLine}</section>${contact(data)}`)
+  const retry = document.querySelector('#retry')
+  // 保留前台自动领取和弱网手动重试，避免在两次刷新之间重复领取凭证。
+  async function check() {
+    if (!retry.isConnected) return
+    if (document.visibilityState === 'visible') await run(retry, invite)
+    if (retry.isConnected) claimTimer = setTimeout(check, 4000)
+  }
+  claimTimer = setTimeout(check, 4000)
 }
 
 async function invite() {
@@ -414,7 +425,9 @@ dialog.onclose = () => {
 window.addEventListener('pagehide', () => main(''))
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && taskPage && root.querySelector('#single-task')) {
-    readTask().catch(error => { if (error.status === 410 && root.querySelector('#single-task')) finishTask(false) })
+    readTask().catch(error => {
+      if ([401, 410].includes(error.status) && root.querySelector('#single-task')) failure(error)
+    })
   }
 })
 window.addEventListener('pageshow', event => { if (event.persisted) run(null, open) })

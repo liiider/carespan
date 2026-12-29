@@ -159,7 +159,9 @@ def prepare(s, eid, question, history=(), trace=None, tools=()):
     if e and re.search('复诊|预约|下次复查', question):
         guidance.append('如有个人复诊预约状态，请用完整句逐字引用这一项的文字。必须明确回答“复诊预约”这一核对对象，'
                         '即使未查到也不能省略对象名称。没有记录时说明未查到复诊预约，不得推算个人日期。')
-    if e and re.search('待办|完成', question) and re.search('数字|几项|多少|只报', question):
+    if s.doctor and e:
+        guidance.append('医生待处理数统计当前入组未办结的事项。任务统计只描述患者提交情况。询问待办时分别列出医生待处理和患者待提交，不要相加。回复须与同一回执对应，待澄清时先请用户选择。')
+    if not s.doctor and e and re.search('待办|完成', question) and re.search('数字|几项|多少|只报', question):
         guidance.append('有任务统计就直接按所问项目输出对应数字，不要输出其他行，不要列任务清单或查询状态。'
                         '仅询问一个数字且要求只返回数字时，不得带单位或名称。无记录时只说明未查到。')
     if e and not s.doctor and re.search('随访|随诊', question) and '任务' in question and not re.search('仅|只|数字|几项|多少|预约|未查到', question):

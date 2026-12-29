@@ -18,8 +18,19 @@ def enqueue(c, eid, member, source, title, summary, reasons, *, task=None, hando
 
 
 def plans(c, eid):
-    return rows(c, """SELECT due,content FROM followup_plan WHERE eid=? AND state='待发起'
-                      ORDER BY due,id""", eid)
+    return rows(c, """SELECT f.id,f.due,f.content FROM followup_plan f JOIN enrollment e
+                      ON e.id=f.eid AND e.member=f.member WHERE f.eid=? AND f.state='待发起'
+                      AND e.state='在管' ORDER BY f.due,f.id""", eid)
+
+
+def current_plan(c, eid):
+    """旧旅程的无结构安排仅供医生看，已有结构化安排时不再回退到旧缓存。"""
+    active = plans(c, eid)
+    if active:
+        return active
+    old = scalar(c, """SELECT plan FROM journey_state WHERE eid=? AND NOT EXISTS
+                    (SELECT 1 FROM followup_plan f WHERE f.eid=journey_state.eid)""", eid)
+    return old or '未查到已登记的个人随访安排'
 
 
 def sync_plan(c, eid):
@@ -29,20 +40,31 @@ def sync_plan(c, eid):
               (eid, value or None, stamp()))
 
 
-def public_progress(c, eid, *, date=None):
+def public_progress(c, eid, *, date=None, report=False, handoff=False, receipt=None, question=''):
     # 只从这个白名单投影读取。患者查询不接触操作 meta、内部记录、草稿或文件名。
-    statuses = rows(c, """SELECT t.kind,t.title,t.created,
+    statuses = rows(c, """SELECT t.id AS receipt,t.kind,t.title,t.created,
         CASE WHEN EXISTS(SELECT 1 FROM todo_action a WHERE a.todo=t.id AND a.eid=t.eid
              AND a.kind='public_reply' AND a.visible_to_patient=1) THEN '医生已回复'
              WHEN t.read_at IS NOT NULL THEN '医生已阅' ELSE '已收到' END AS status,
         EXISTS(SELECT 1 FROM document d WHERE d.eid=t.eid AND d.task=t.task AND d.kind='报告')
         OR EXISTS(SELECT 1 FROM handoff h WHERE h.id=t.handoff AND h.eid=t.eid AND h.files!='[]') AS report
-        FROM todo t WHERE t.eid=? AND t.kind IN ('submission','handoff')
-        AND (? IS NULL OR substr(t.created,1,10)=?) ORDER BY t.created DESC,t.id DESC LIMIT 30""", eid, date, date)
-    replies = rows(c, """SELECT t.title,a.content,a.created FROM todo_action a
+        FROM todo t JOIN enrollment e ON e.id=t.eid AND e.member=t.member
+        WHERE t.eid=? AND t.kind IN ('submission','handoff')
+        AND (? IS NULL OR substr(t.created,1,10)=?) AND (? IS NULL OR t.id=?)
+        AND (NOT ? OR t.kind='handoff') AND (NOT ? OR report)
+        ORDER BY t.created DESC,t.id DESC""", eid, date, date, receipt, receipt, handoff, report)
+    named = [x for x in statuses if x['title'] and x['title'] in question]
+    if named:
+        statuses = named
+    if '最近一次' in question or '最新' in question:
+        statuses = statuses[:1]
+    # 日期限定的是原提交，答复可以在此后任意一天。先选回执，再取这些回执的公开答复。
+    statuses = statuses[:30]
+    selected = {x['receipt'] for x in statuses}
+    replies = rows(c, """SELECT t.id AS receipt,t.title,a.content,a.created FROM todo_action a
         JOIN todo t ON t.id=a.todo AND t.eid=a.eid
-        WHERE a.eid=? AND a.kind='public_reply' AND a.visible_to_patient=1
-        ORDER BY a.created DESC,a.id DESC""", eid)
+        WHERE a.eid=? AND a.kind='public_reply' AND a.visible_to_patient=1 AND a.todo IN ("""
+        + ','.join('?' for _ in selected) + ') ORDER BY a.created DESC,a.id DESC', eid, *selected) if selected else []
     return {'statuses': statuses, 'replies': replies, 'plans': plans(c, eid)}
 
 

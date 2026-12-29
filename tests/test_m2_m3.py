@@ -25,7 +25,7 @@ SECRET = 'INTERNAL-ONLY-SECRET'
 DRAFT = 'DO-NOT-PUBLISH'
 
 
-class Loop(LocalService):
+class BoundCase(LocalService):
     def setUp(self):
         super().setUp()
         self.eid, self.cookie = self.patient('小桥')
@@ -44,14 +44,16 @@ class Loop(LocalService):
         with closing(connect(self.path)) as c, c:
             return scalar(c, query, *args)
 
-    def check_link(self, item, status=200, cookie=''):
+    def check_link(self, item, status=200, cookie=None):
         token = item['link'].split('/')[-1]
+        cookie = self.cookie if cookie is None else cookie
         result = self.call('/api/public/task?token=' + token, cookie=cookie, status=status)[0]
         if status == 410:
             self.assertEqual(result, {'error': followup.CLOSED})
         return result
 
-    def write(self, item, data, status=200, *, upload=False, cookie=''):
+    def write(self, item, data, status=200, *, upload=False, cookie=None):
+        cookie = self.cookie if cookie is None else cookie
         return self.call('/api/public/task-' + ('upload' if upload else 'submit'),
                          dict(data, token=item['link'].split('/')[-1]), cookie, status)[0]
 
@@ -61,6 +63,8 @@ class Loop(LocalService):
     def act(self, kind, status=200, **fields):
         return self.doctor('todo-act', dict({'id': 1, 'kind': kind}, **fields), status)
 
+
+class Loop(BoundCase):
     def test_v04_atomic_preview_upload_failure_and_competing_posts(self):
         item = self.create(allow_upload=True)
         self.assertTrue(self.create(allow_upload=True)['duplicate'])
@@ -108,8 +112,9 @@ class Loop(LocalService):
         temp = self.write(new, PDF, upload=True)['id']
         for eid in (self.eid, other_eid):
             another = self.create(kind='report', eid=eid, title='另一个任务')
-            self.write(another, {'delete': temp}, 400, upload=True)
-            self.write(another, dict(files=[temp]), 400)
+            cookie = self.cookie if eid == self.eid else other
+            self.write(another, {'delete': temp}, 400, upload=True, cookie=cookie)
+            self.write(another, dict(files=[temp]), 400, cookie=cookie)
             self.doctor('link-revoke', dict(id=another['link_id']))
             self.check_link(another, 410)
         self.write(new, dict(files=[temp]))

@@ -122,10 +122,11 @@ def public_task(c, name, d, cookie):
         AND e.state='在管' AND t.submitted IS NULL AND t.terminated IS NULL AND t.termination_reason IS NULL""",
                care.digest(token), stamp())
     require(link, CLOSED, 410)
-    if cookie:
-        require(scalar(c, """SELECT 1 FROM device_binding WHERE token_hash=? AND member=?
-                           AND last_seen IS NOT NULL AND revoked IS NULL AND expires>?""",
-                       care.digest(cookie), link['member'], stamp()), CLOSED, 410)
+    # 链接只定位任务，微信预览、转发或清除凭证后不能据此读取题面。
+    require(cookie, '请用建档时的设备打开，或联系医生更换绑定。', 401)
+    require(scalar(c, """SELECT 1 FROM device_binding WHERE token_hash=? AND member=?
+                       AND last_seen IS NOT NULL AND revoked IS NULL AND expires>?""",
+                   care.digest(cookie), link['member'], stamp()), CLOSED, 410)
     owner = ('task_link', str(link['id']), link['member'], link['eid'])
     scope = Scope(c, None, bound_member=link['member'])
     t = scope.task(link['task'])

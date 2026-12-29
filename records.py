@@ -1,7 +1,7 @@
 import json
 import re
 
-from inbox import public_progress
+from inbox import current_plan, public_progress
 from care import observed_values
 from catalog import one, rows, scalar
 from core import day, stamp
@@ -10,7 +10,27 @@ SURVEY = re.compile('问卷|题目|题干|选了|答案|填[写答]|量表|选�
 TASKS = re.compile('任务|待办|完成|随访|随诊|待做|打卡|已办|逾期|嘱托')
 FOLLOW = re.compile('随访|随诊')
 BOOKING = re.compile('预约|复诊|日程|哪一天|下次复查')
-PATH = re.compile('旅程|推荐|个人随访安排|当前阶段计划|随访计划|随访契约')
+PATH = re.compile('旅程|推荐|个人随访安排|当前阶段计划|随访计划|随访契约|下次随访|下次随诊|下次安排|安排|计划')
+REPLY = re.compile('回复|反馈|回了|怎么说|答复|回执')
+REPORT = re.compile('报告|原件|附件|化验单')
+STATUS = re.compile('交上|提交|收到|已阅|看了|收到了|转交|上传|进度|交了|交过|交没|收没|交给')
+
+
+def match_progress(c, eid, q):
+    date = next((day(offset) for word, offset in [('昨天', -1), ('前天', -2), ('今天', 0)] if word in q), None)
+    explicit = re.search(r'(?:(\d{4})[-年/])?(\d{1,2})[-月/](\d{1,2})日?', q)
+    if explicit:
+        year, month, date_day = explicit.groups()
+        date = f'{year or day()[:4]}-{int(month):02}-{int(date_day):02}'
+    chosen = re.search(r'回执\s*[#第]?\s*(\d{1,16})', q)
+    report = bool(REPORT.search(q))
+    data = public_progress(c, eid, date=date, report=report, handoff='转交' in q,
+                           receipt=int(chosen[1]) if chosen else None, question=q)
+    # 同日同类多次提交时，用可核对的回执号消歧，绝不拼接另一事项的回复。
+    ambiguous = len(data['statuses']) > 1 and (report or REPLY.search(q)) and not re.search('全部|所有|分别', q)
+    if ambiguous:
+        data['replies'] = []
+    return data, date, ambiguous
 
 
 def patient_answer(s, eid, question):
@@ -33,29 +53,31 @@ def patient_answer(s, eid, question):
         return active[0]['title'] + '\n' + '\n'.join(
             x['label'] + '　' + ' / '.join(o['label'] for o in x['options']) for x in questions
         ) + '\n未查到其他填写说明。'
-    reply = re.search('回复|反馈|回了|怎么说|答复', question)
-    report = re.search('报告|原件|附件|化验单', question)
-    status = re.search('交上|提交|收到|已阅|看了|收到了|转交|上传|进度|交了|交过', question)
+    reply = REPLY.search(question)
+    report = REPORT.search(question)
+    status = STATUS.search(question)
     plan = re.search('安排|计划|下次随访|下次随诊', question) and not re.search('方案|原文|通用', question)
     booking = re.search('预约|复诊|下次复查', question)
     if not (reply or report or status or plan or booking or re.search('内部备注|内部记录|未公开', question)):
         return None
-    date = day(-1) if '昨天' in question else day() if '今天' in question else None
-    data = public_progress(s.db, eid, date=date)
+    data, date, ambiguous = match_progress(s.db, eid, question)
     parts = []
-    if status or report:
-        records = [x for x in data['statuses'] if not report or x['report']]
-        if '转交' in question:
-            records = [x for x in records if x['kind'] == 'handoff']
+    if ambiguous:
+        parts.append('您想查哪一份？请发送对应的回执号，例如“回执 ' + str(data['statuses'][0]['receipt']) + '”。')
+    if status or report or ambiguous:
+        records = data['statuses']
         label = '报告' if report else '提交'
         for x in records[:5]:
-            parts.append(f"{x['created']}　{x['title']}" + ('（含报告）' if x['report'] else '') + ' · ' + x['status'])
+            parts.append(f"回执 {x['receipt']}　{x['created']}　{x['title']}" +
+                         ('（含报告）' if x['report'] else '') + ' · ' + x['status'])
         if not records:
             parts.append('未查到' + (date + ' 的' if date else '') + label + '记录。')
         if report and records:
             parts.append('报告尚未解析，请联系医生核对原件。')
-    if reply:
-        parts.append('医生回复\n' + '\n'.join(x['content'] for x in data['replies'][:5]) if data['replies']
+    if reply and not ambiguous:
+        prefix = len(data['statuses']) > 1
+        parts.append('医生回复\n' + '\n'.join((f"回执 {x['receipt']}　" if prefix else '') + x['content']
+                                     for x in data['replies'][:5]) if data['replies']
                      else '未查到医生公开的回复。')
     if plan:
         parts.append('随访安排\n' + '\n'.join(x['due'] + ' ' + x['content'] for x in data['plans'])
@@ -85,15 +107,18 @@ def task_facts(tasks, question, patient):
         else:
             active.append(t)
     today = day()
-    info = {'今日待办数': sum(t['due'] == today for t in active),
+    info = {'今日待交数': sum(t['due'] == today for t in active),
             '今日完成数': sum(t['submitted'][:10] == today for t in done),
             '逾期未完成数': sum(t['due'] < today for t in active),
             '已终止数': len(stopped), '历史逾期数': sum(t['due'] < (t.get('terminated') or today)[:10] for t in stopped),
             '未完成总数': len(active), '已完成总数': len(done)}
+    if patient:
+        info['今日待办数'] = info['今日待交数']
     if patient and FOLLOW.search(question) and not re.search('几项|今天|统计|数量|逾期', question):
         info = {k: v for k, v in info.items() if k in ('未完成总数', '已完成总数', '已终止数', '历史逾期数')}
     display = [{'类型': kinds[t['kind']], '标题': t['title'], '任务日': t['due'], '状态': state}
-               for items, state in ((active, '待办'), (done, '已完成'), (stopped, '已终止')) for t in items[:20]][:20]
+               for items, state in ((active, '待办' if patient else '患者待交'), (done, '已完成'),
+                                    (stopped, '已终止')) for t in items[:20]][:20]
     result = {'任务统计': info, '任务清单': display or '清单已查询，共 0 项。'}
     if patient and FOLLOW.search(question):
         result['任务清单'] = {'未完成': [x for x in display if x['状态'] == '待办'],
@@ -146,11 +171,11 @@ def survey_rows(c, eid, completed, doctor, trace):
 
 
 def journey(c, eid, question):
-    info = one(c, 'SELECT version,plan FROM journey_state WHERE eid=?', eid) or {}
+    info = one(c, 'SELECT version FROM journey_state WHERE eid=?', eid) or {}
     version = info.get('version')
     count = scalar(c, 'SELECT count(*) FROM decision WHERE eid=?', eid)
     result = {'旅程版本': version or '未查到', '推荐条数': count if version or count else '未查到',
-              '个人随访安排': info.get('plan') or '未查到已登记的个人随访安排'}
+              '个人随访安排': current_plan(c, eid)}
     if re.search('依据|原因|理由|哪些推荐|建议内容|推荐内容|推荐是什么|推荐有哪些', question):
         result['推荐依据'] = rows(c, 'SELECT title,reason,basis FROM decision WHERE eid=? ORDER BY id', eid)
     return result
@@ -163,7 +188,7 @@ def inventory(s, e, q, trace, tools):
     direct = SURVEY.search(q) or 'get_record_entry' in tools
     archive = re.search('档案|文档|原始资料|记录来源', q)
     dispatch_query = direct and re.search('派发|下发|发给|发放|发送|分发', q)
-    counts = re.search('待办|任务|完成|打卡|逾期|终止', q)
+    counts = re.search('待办|待处理|待交|待提交|未交|未处理|任务|完成|打卡|逾期|终止', q)
     wants_task = bool(counts or (TASKS.search(q) and not re.search('文章|文献|问卷|阶段目标|方案原文', q)))
     wants_journey = s.doctor and (PATH.search(q) or 'get_patient_journey' in tools)
     wants_profile = (direct or archive or wants_task or wants_journey or 'get_patient_profile' in tools or
@@ -186,18 +211,26 @@ def inventory(s, e, q, trace, tools):
             tasks = rows(c, f"""SELECT kind,title,due,submitted,terminated,termination_reason
                                 FROM {s.task_table} WHERE eid=? ORDER BY id DESC""", eid)
             result.update(task_facts(tasks, q, not s.doctor))
+            if s.doctor:
+                result['患者待提交数'] = result['任务统计']['未完成总数']
+                result['医生待处理数'] = scalar(c, """SELECT count(*) FROM todo t JOIN enrollment e
+                    ON e.id=t.eid AND e.member=t.member WHERE t.eid=? AND t.resolved_at IS NULL""", eid)
         if BOOKING.search(q):
             result['个人复诊预约'] = '本项目未查到已登记的个人复诊预约日期'
         if FOLLOW.search(q) and not wants_journey and not re.search('文章|患教|文献|知识库', q):
-            result['个人随访安排'] = '尚无个人随访安排'
-        if s.bound_member is not None and re.search('随访|提交|安排|报告|转交|回复|反馈|已阅|收[到没]|交上|附件', q):
-            progress = public_progress(c, eid, date=day(-1) if '昨天' in q else None)
-            result['个人随访安排'] = progress['plans'] or '未查到已登记的个人随访安排'
+            result['个人随访安排'] = current_plan(c, eid) if s.doctor else '未查到已登记的个人随访安排'
+        if ((s.bound_member is not None and re.search('随访|安排|计划', q)) or
+                ((s.doctor or s.bound_member is not None) and (REPLY.search(q) or REPORT.search(q) or STATUS.search(q)))):
+            progress, _, ambiguous = match_progress(c, eid, q)
+            if not s.doctor:
+                result['个人随访安排'] = progress['plans'] or '未查到已登记的个人随访安排'
             result['提交状态'] = progress['statuses']
             result['医生公开回复'] = progress['replies'][:10]
+            if ambiguous:
+                result['待澄清'] = '请先核对要查询的回执号'
             if '报告' in q:
                 result['报告解析'] = '未解析，不能判断内容'
-        observations = observed_values(c, eid) if not s.doctor or wants_profile else []
+        observations = observed_values(c, eid) if s.doctor and wants_profile else []
         if re.search('观测|指标|血压|血糖|体重|报告|记录的数值', q) or any(x['label'] in q for x in observations):
             result['观测记录'] = [{'字段': x['label'], '记录': x['value'], '单位': x['unit'], '日期': x['observed']}
                                 for x in observations[:20]]
