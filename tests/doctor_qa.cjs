@@ -8,6 +8,19 @@ const patientBase = process.env.TEST_PATIENT_PORT ? 'http://127.0.0.1:' + Number
 const out = process.env.ARTIFACTS
 const checks = [], errors = []
 const interrupted = new WeakMap()
+const unbound = new WeakSet()
+async function expectUnbound(p, origin) {
+  unbound.add(p)
+  try {
+    const result = p.waitForResponse(r => r.url() === origin + '/api/consult/session')
+    await p.goto(origin + '/consult')
+    assert.equal((await result).status(), 401)
+    await show(p, '请先联系医生完成身份绑定')
+    assert.equal(await p.locator('#ask').count(), 0)
+  } finally {
+    unbound.delete(p)
+  }
+}
 const click = (p, name) => p.getByRole('button', { name, exact: true }).click()
 const show = (p, text) => p.getByText(text, { exact: true }).first().waitFor()
 const heights = { 320: 568, 390: 844, 1024: 768, 1350: 900 }
@@ -30,6 +43,7 @@ async function page(browser, width = 390, origin = base) {
   })
   p.on('console', m => {
     const pathname = new URL(m.location().url || base).pathname
+    if (unbound.has(p) && pathname === '/api/consult/session' && m.type() === 'error' && /401/.test(m.text())) return
     if (interrupted.get(p)?.has(pathname) && m.text().includes('ERR_INTERNET_DISCONNECTED')) {
       interrupted.get(p).delete(pathname)
       return
@@ -129,4 +143,4 @@ async function disconnect(p, ...paths) {
     await p.route(base + endpoint, route => route.abort('internetdisconnected'), { times: 1 })
   }
 }
-module.exports = { assert, api, base, patientBase, click, day, disconnect, loseSubmitResponse, page, register, run, show, snap }
+module.exports = { assert, api, base, patientBase, click, day, disconnect, expectUnbound, loseSubmitResponse, page, register, run, show, snap }

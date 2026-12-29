@@ -17,8 +17,8 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23', 'site', 'assistant')
-OFFLINE = ('continuity', 'year', 'site', 'assistant')
+DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23', 'site', 'assistant', 'demo')
+OFFLINE = ('continuity', 'year', 'site', 'assistant', 'demo')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
 
@@ -70,7 +70,11 @@ def mock_answer(messages, write, cfg):
 def run(name, output):
     with tempfile.TemporaryDirectory(prefix='qa-' + name + '-') as folder:
         path = Path(folder) / (Path(folder).name + '.sqlite3')
-        workspace.initialize(path, SUITES[name])
+        if name == 'demo':
+            import qa_demo
+            patients = qa_demo.create(path)
+        else:
+            workspace.initialize(path, SUITES[name])
         if name == 'year':
             from year_sample import populate_year
             populate_year(path)
@@ -86,7 +90,9 @@ def run(name, output):
                 script = 'e2e_loop' if name == 'loop' else name
                 env = dict(os.environ, TEST_PORT=str(server.server_port), ARTIFACTS=str(artifacts),
                            CARESPAN_CATALOG=str(CATALOG_ROOT))
-                with app.patient_site(server, 0 if name == 'site' else None) as site:
+                if name == 'demo':
+                    env['TEST_INVITES'] = j([p['path'] for p in patients])
+                with app.patient_site(server, 0 if name in ('site', 'demo') else None) as site:
                     env['TEST_PATIENT_PORT'] = str(site.server_port) if site else ''
                     subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
             finally:
