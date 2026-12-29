@@ -20,6 +20,23 @@ function progress(data) {
 function answer(node, result, onTransfer, onChoice) {
   node.removeAttribute('aria-busy')
   node.replaceChildren()
+  if (result.parts) {
+    node.classList.add('combined')
+    for (const [i, item] of result.parts.entries()) {
+      const section = document.createElement('section')
+      section.className = 'reply-part'
+      const title = document.createElement('h3')
+      title.textContent = (i + 1) + '．' + item.question
+      section.append(title)
+      fillReply(section, item, () => onTransfer(item.question), onChoice, true)
+      node.append(section)
+    }
+    return
+  }
+  fillReply(node, result, () => onTransfer(), onChoice, false)
+}
+
+function fillReply(node, result, onTransfer, onChoice, multiple) {
   const sources = result.sources || []
   const text = document.createElement('p')
   text.textContent = result.choices?.length ? '您想查哪一份？' : result.answer
@@ -44,11 +61,11 @@ function answer(node, result, onTransfer, onChoice) {
   for (const x of sources) label('出处　' + x.title + ' · ' + x.source + ' · 第 ' + x.version + ' 版')
   if (result.record) label('来自本次随访记录')
   if (result.urgent) node.classList.add('urgent')
-  if (result.transfer) {
+  if (result.transfer || multiple) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'text-action reply-transfer'
-    b.textContent = '请医生核对'
+    b.textContent = result.transfer ? '请医生核对' : '转交此问'
     b.onclick = onTransfer
     node.append(b)
   }
@@ -141,7 +158,7 @@ export function conversation(data, { root, doctor, assistant, main, request, run
     const quick = chat.querySelector('.quick-ask')
     if (quick) quick.hidden = attached || pending
     for (const b of controls) b.disabled = pending || disabled
-    if (project) project.disabled = busy || !!round.waiting
+    if (project) project.disabled = busy || pending
     root.querySelector('#files').inert = pending || busy
     root.querySelectorAll('.quick-ask button,.reply-transfer,.receipt-choice').forEach(b => { b.disabled = disabled || pending })
   }
@@ -263,7 +280,6 @@ export function conversation(data, { root, doctor, assistant, main, request, run
     lastQuestion = content
     questions.push(content)
     if (typed) input.value = ''
-    if (project) project.disabled = true
     send.disabled = true
     root.querySelector('.error').hidden = true
     chat.querySelector('.chat-intro')?.remove()
@@ -274,7 +290,8 @@ export function conversation(data, { root, doctor, assistant, main, request, run
     try {
       const result = await request('consult/chat', { ...params(), content })
       if (!active(current)) return
-      answer(pending, result, () => transfer(content), q => ask(q))
+      if (result.parts) questions.splice(-1, 1, ...result.parts.map(item => item.question))
+      answer(pending, result, q => transfer(q || content), q => ask(q))
     } catch (err) {
       if (!active(current)) return
       if (err.status === 401 || err.status === 404 || (err.status === 409 && /已.*结束/.test(err.message))) {

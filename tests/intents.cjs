@@ -1,0 +1,133 @@
+// V35–36 独立临时患者端口，页面上逐一提交四组口语问句，转交后从医生端核实。
+const { assert, api, base, bindDemo, patientBase, click, day, loseSubmitResponse, page, run, show, snap } = require('./doctor_qa.cjs')
+const [prep, missing, received, next, triple] = JSON.parse(process.env.QA_QUESTIONS)
+const real = !!process.env.QA_LOCAL
+
+run(async ({ d, p, browser }) => {
+  const n = await page(browser, 320, patientBase)
+  await bindDemo(d, p, '小桥', 0)
+  await bindDemo(d, n, '小宁', 1)
+  const send = async (device, question) => {
+    await device.locator('#ask textarea').fill(question)
+    const start = performance.now()
+    const posted = device.waitForResponse(r => r.url() === patientBase + '/api/consult/chat', { timeout: 20000 })
+    await click(device, '发送')
+    const reply = await posted
+    assert.equal(reply.status(), 200, question)
+    const data = await reply.json()
+    const node = device.locator('.dialogue .reply').last()
+    await node.locator('p').first().waitFor()
+    const elapsed = Math.round(performance.now() - start)
+    const text = await node.innerText()
+    assert.doesNotMatch(text, /医方记录|病程档案|患者编号|已交材料不重复催收|自测日记缺项核对|医生专用|尚在生成/)
+    return { data, node, text, elapsed }
+  }
+  for (const [queries, device, required, forbidden] of [
+    [prep, p, /清晰材料无需重复上传/, /回执|填写说明|请医生核对/],
+    [missing, n, /不必补填一个估计值/, /清单|任务|问卷|请医生核对/],
+    [received, p, /回执 1.*医生已回复/, /回执 2|无需重复上传|个人安排/],
+    [next, p, /电话核对复查资料是否齐全/, /回执|预约|无需重复上传/],
+  ]) {
+    const times = []
+    for (const q of queries) {
+      const { data, text, elapsed } = await send(device, q)
+      assert.match(text, required, q)
+      assert.doesNotMatch(text, forbidden, q)
+      if (queries === prep || queries === missing) {
+        assert.equal(data.mode, real ? 'matched' : 'approved', q)
+      } else assert.equal(data.record, true)
+      times.push(elapsed)
+    }
+    console.log(queries[0], queries.length, '条页面完成 ms', times.join(' '))
+  }
+  const read = await send(n, '最近两次晨间自测记录')
+  assert.match(read.text, /5\.9 mmol\/L[\s\S]*6\.1 mmol\/L/)
+  assert.doesNotMatch(read.text, /5\.8|填写说明|未测/)
+  await snap(n, '01-本人自测', [390, 320])
+  const cross = await send(n, '早上忘了测，怎么填？我能自己调药量吗？')
+  assert.match(cross.text, /不必补填[\s\S]*请直接联系医生/)
+  assert.equal(await cross.node.locator('.reply-part').count(), 2)
+  const all = await send(p, triple.join(''))
+  assert.equal(await all.node.locator('.reply-part').count(), 3)
+  assert.match(all.text, /回执 1[\s\S]*无需重复上传[\s\S]*电话核对/)
+  assert.equal(all.data.mode, real ? 'matched' : 'approved')
+  await snap(p, '02-按问题答复', [390, 320, 1024], all.node)
+  const previous = await send(p, '那上次那份呢？')
+  assert.match(previous.text, /回执 1/)
+  assert.doesNotMatch(previous.text, /回执 2|清晰材料|电话核对/)
+  const mixed = await send(p, '别的医院的清单也可以不再交吗？下次安排呢？')
+  assert.match(mixed.text, /没有找到[\s\S]*请医生核对[\s\S]*电话核对/)
+  assert.doesNotMatch(mixed.text, /无需重复上传/)
+  await snap(p, '03-只澄清缺口', [390, 320], mixed.node)
+  const before = (await api(d, 'doctor/workbench')).todos
+  const pdf = name => ({ name, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nQA-' + name + '\n%%EOF') })
+  await p.locator('#pick').setInputFiles([pdf('仅本次.pdf'), pdf('勿交.pdf')])
+  await p.locator('.picked').nth(1).waitFor()
+  const selected = mixed.node.locator('.reply-part').first()
+  await click(selected, '请医生核对')
+  const f = p.locator('#handoff-form')
+  const question = await f.locator('[name=question]').inputValue()
+  assert.equal(question, mixed.data.parts[0].question)
+  assert.doesNotMatch(question, /下次安排/)
+  await f.locator('.choose-questions summary').click()
+  const choices = await f.locator('.choose-questions label').allInnerTexts()
+  assert.ok(choices.some(x => x.includes('复查前要带什么')))
+  assert.ok(!choices.some(x => x.includes('复查前要带什么') && x.includes('下次随访')))
+  await f.locator('.choose-questions summary').click()
+  await f.locator('[name=file]').last().uncheck()
+  await snap(p, '04-单问与附件确认', [390, 320])
+  await loseSubmitResponse(p, '/api/consult/handoff')
+  await click(f, '确认提交')
+  await show(p, '已提交给张医生 · 已收到')
+  assert.equal(await p.locator('.picked').count(), 1)
+  const after = (await api(d, 'doctor/workbench')).todos
+  assert.equal(after.length, before.length + 1)
+  const incoming = after.find(x => !before.some(y => x.id === y.id))
+  const detail = await api(d, 'doctor/todo?id=' + incoming.id)
+  assert.equal(detail.question, question)
+  assert.equal(detail.files.length, 1)
+  assert.doesNotMatch(JSON.stringify(detail), /勿交\.pdf/)
+  await p.reload()
+  await p.locator('#ask').waitFor()
+  const ambiguous = await send(p, [triple[2], triple[0], triple[1]].join(''))
+  assert.match(ambiguous.text, /电话核对[\s\S]*想查哪一份[\s\S]*无需重复上传/)
+  assert.equal(await ambiguous.node.locator('.receipt-choice').count(), 2)
+  await snap(p, '05-回执消歧保留其他答复', [390, 320], ambiguous.node.locator('.reply-part').nth(1))
+  await ambiguous.node.locator('.receipt-choice').filter({ hasText: '回执 1' }).click()
+  await p.locator('.reply').last().filter({ hasText: '请保留原件' }).waitFor()
+  await send(p, '请把我刚才的问题按说明提交给医生')
+  assert.equal((await api(d, 'doctor/workbench')).todos.length, after.length)
+  const second = await api(d, 'doctor/program-save', { title: '独立随访', disease: '演练', stages: [{ title: '初次' }] })
+  const join = await api(d, 'doctor/join', { member: 1, ref: second.ref, ver: second.ver })
+  await p.reload()
+  const project = p.locator('#project')
+  await project.selectOption('1')
+  await p.locator('.progress').waitFor()
+  let signal, release
+  const saved = new Promise(done => { signal = done })
+  const hold = new Promise(done => { release = done })
+  await p.route(patientBase + '/api/consult/chat', async route => {
+    const response = await route.fetch()
+    signal()
+    await hold
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await p.locator('#ask textarea').fill(triple.join(''))
+  await click(p, '发送')
+  await saved
+  await project.selectOption(String(join.eid))
+  release()
+  const isolated = await send(p, '回执 1 收到了吗？下次安排？')
+  assert.match(isolated.text, /未查到/)
+  assert.doesNotMatch(await p.locator('.dialogue').innerText(), /复查资料核对|收到的清晰材料|电话核对/)
+  await snap(p, '06-切换后丢弃迟到结果', [390, 320])
+  await d.goto(base + '/doctor#assistant')
+  await d.locator('#doctor-input').fill('核对到期未复查')
+  await d.locator('#doctor-send').click()
+  const answer = d.locator('.ai-assistant:not(.streaming)').last()
+  await answer.filter({ hasText: '到期待核对 1' }).waitFor({ timeout: 24000 })
+  assert.match(await answer.innerText(), new RegExp(day(0)))
+  assert.doesNotMatch(await answer.innerText(), /小宁|小桥|主动提问|复查资料核对/)
+  await snap(d, '07-到期核对仅汇总', [1350, 1024], answer)
+  console.log('✓ V35–36 · 40 种说法、联合查询与回执追问、只转交一问一件、丢失响应、迟到隔离、授权汇总')
+})

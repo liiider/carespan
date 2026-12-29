@@ -181,6 +181,12 @@ h1 { font-size: 28px; }
 .dialogue .reply { border-bottom-left-radius: 5px; }
 .bubble .reply-source { font-size: 14px; display: block; padding-top: 8px; margin-top: 8px; color: var(--muted); border-top: 1px solid var(--line); }
 .bubble.urgent { background: var(--danger-bg); color: var(--danger); }
+.dialogue .bubble.combined { width: min(100%, 36rem); max-width: 100%; padding-block: 4px; }
+.reply-part { padding-top: 12px; }
+.reply-part + .reply-part { border-top: 1px solid var(--line); }
+.reply-part h3 { font-size: 15px; color: var(--brand); margin: 0 0 6px; line-height: 1.5; }
+.bubble .reply-part .reply-source { border: 0; padding: 0; margin-top: 6px; }
+.bubble .reply-part .reply-transfer { min-height: 44px; font-size: 15px; }
 .bubble .reply-transfer { margin-right: 16px; font-size: 16px; }
 .bubble .reply-transfer:last-child { margin-right: 0; }
 .bubble .receipt-choice { display: block; width: 100%; text-align: left; padding: 10px 12px; margin-top: 9px;

@@ -1,30 +1,10 @@
 // 与本机体验相同的两人独立库，邀请由启动过程临时生成，逐台核验。
-const { assert, api, base, patientBase, click, page, run, show, snap, expectUnbound } = require('./doctor_qa.cjs')
+const { assert, api, base, bindDemo, patientBase, click, page, run, snap } = require('./doctor_qa.cjs')
 
 run(async ({d, p, browser}) => {
-  const links = JSON.parse(process.env.TEST_INVITES)
   assert.equal((await api(d, 'doctor/home')).ai.provider, 'disabled')
   const q = await page(browser, 320, patientBase)
-  const bind = async (device, name, index) => {
-    await expectUnbound(device, patientBase)
-    await device.goto(patientBase + links[index])
-    await device.getByLabel('姓名').fill(name)
-    await device.getByLabel('联系电话').fill('1300000000' + (index + 1))
-    await device.locator('[name=consent]').check()
-    await click(device, '提交换绑申请')
-    const code = await device.locator('.pair-code').innerText()
-    assert.equal((await device.request.get(patientBase + '/api/consult/session')).status(), 401)
-    await d.reload()
-    await d.locator('.request-card').click()
-    await show(d, code)
-    assert.match(await d.locator('#invite-review').innerText(), new RegExp(name))
-    await click(d, '确认换绑')
-    await device.getByText('绑定成功', { exact: true }).waitFor({ timeout: 12000 })
-    await device.getByText('进入咨询').click()
-    await device.locator('#ask').waitFor()
-    await device.reload()
-    await device.locator('#ask').waitFor()
-  }
+  const bind = (device, name, index) => bindDemo(d, device, name, index)
   const ask = async (device, text, expected) => {
     await device.locator('#ask textarea').fill(text)
     await click(device, '发送')

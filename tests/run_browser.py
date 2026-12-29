@@ -17,9 +17,9 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('files', 'formats', 'reader', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('files', 'formats', 'reader', 'intents', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('files', 'formats', 'reader', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('files', 'formats', 'reader', 'intents', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
           'files': 'blank', 'formats': 'blank'}
@@ -93,9 +93,19 @@ def run(name, output, *, local=None):
                 for title, body in [(sample.NOTE_TITLE,sample.NOTE), (sample.TITLE,sample.MANUAL), *sample.SIMILAR,
                                     ('流转长指南', '\f'.join(long.long_pages())), ('缺页手册','请查看下页。\f')]:
                     sample.upload(doc, title, body)
-        elif name == 'demo':
+        elif name in ('demo','intents'):
             import qa_demo
-            patients = qa_demo.create(path)
+            if name == 'intents':
+                import consult_samples as q
+                from catalog import connect
+                from contextlib import closing
+                from core import day
+                with patch.object(workspace, 'CATALOG', path.with_name('absent.sqlite3')):
+                    patients = qa_demo.create(path)
+                with closing(connect(path)) as c, c:
+                    c.execute('UPDATE followup_plan SET due=? WHERE eid=1', (day(),))
+            else:
+                patients = qa_demo.create(path)
         else:
             workspace.initialize(path, SUITES[name])
         if name == 'year':
@@ -103,7 +113,7 @@ def run(name, output, *, local=None):
             populate_year(path)
         provider = None if name == 'm1' or name in OFFLINE else {'model': 'qa-m0-mock'}
         if local:
-            assert name in ('files','reader') and provider is None and local['provider'] == 'local'
+            assert name in ('files','reader','intents') and provider is None and local['provider'] == 'local'
             model.save_settings(local, path, 'private')
         with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop', *DIGITAL)) as server:
             print(name, path.stem, flush=True)
@@ -119,11 +129,13 @@ def run(name, output, *, local=None):
                 env = dict(os.environ, TEST_PORT=str(server.server_port), ARTIFACTS=str(artifacts),
                            CARESPAN_CATALOG=str(CATALOG_ROOT))
                 env['QA_LOCAL'] = '1' if local else ''
+                if name == 'intents':
+                    env['QA_QUESTIONS'] = j([q.PREPARE, q.MISSING, q.RECEIVED, q.NEXT, q.TRIPLE])
                 if name == 'formats':
                     env['QA_FILES'] = folder
-                if name in ('reader','demo'):
+                if name in ('reader','demo','intents'):
                     env['TEST_INVITES'] = j([p['path'] for p in patients])
-                with app.patient_site(server, 0 if name in ('site', 'demo', 'reader') else None) as site:
+                with app.patient_site(server, 0 if name in ('site', 'demo', 'reader', 'intents') else None) as site:
                     env['TEST_PATIENT_PORT'] = str(site.server_port) if site else ''
                     subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
                 if name in ('files', 'formats'):

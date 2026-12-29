@@ -129,9 +129,31 @@ async function run(test) {
     await browser.close()
   }
 }
+async function bindDemo(d, device, name, index) {
+  const links = JSON.parse(process.env.TEST_INVITES)
+  await expectUnbound(device, patientBase)
+  await device.goto(patientBase + links[index])
+  await device.getByLabel('姓名').fill(name)
+  await device.getByLabel('联系电话').fill('1300000000' + (index + 1))
+  await device.locator('[name=consent]').check()
+  await click(device, '提交换绑申请')
+  const code = await device.locator('.pair-code').innerText()
+  assert.equal((await device.request.get(patientBase + '/api/consult/session')).status(), 401)
+  await d.reload()
+  await d.locator('.request-card').click()
+  await show(d, code)
+  assert.match(await d.locator('#invite-review').innerText(), new RegExp(name))
+  await click(d, '确认换绑')
+  await device.getByText('绑定成功', { exact: true }).waitFor({ timeout: 12000 })
+  await device.getByText('进入咨询').click()
+  await device.locator('#ask').waitFor()
+  await device.reload()
+  await device.locator('#ask').waitFor()
+}
+
 async function loseSubmitResponse(p, pathname = '/api/public/task-submit') {
   interrupted.set(p, new Set([pathname]))
-  await p.route(base + pathname, async route => {
+  await p.route(new URL(p.url()).origin + pathname, async route => {
     const saved = await route.fetch()
     assert.equal(saved.status(), 200)
     await route.abort('internetdisconnected')
@@ -140,7 +162,7 @@ async function loseSubmitResponse(p, pathname = '/api/public/task-submit') {
 async function disconnect(p, ...paths) {
   interrupted.set(p, new Set(paths))
   for (const endpoint of paths) {
-    await p.route(base + endpoint, route => route.abort('internetdisconnected'), { times: 1 })
+    await p.route(new URL(p.url()).origin + endpoint, route => route.abort('internetdisconnected'), { times: 1 })
   }
 }
-module.exports = { assert, api, base, patientBase, click, day, disconnect, expectUnbound, loseSubmitResponse, page, register, run, show, snap }
+module.exports = { assert, api, base, bindDemo, patientBase, click, day, disconnect, expectUnbound, loseSubmitResponse, page, register, run, show, snap }
