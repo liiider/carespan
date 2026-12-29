@@ -71,7 +71,7 @@ actions['source-doc'] = async b => {
   const data = await get('overview', { eid: b.dataset.eid })
   if (!b.isConnected) return
   const doc = data.documents.find(x => x.id === Number(b.dataset.id))
-  if (doc) showDocument(doc)
+  if (doc) showDocument(doc, data.enrollment.state === '在管')
 }
 
 actions['write-note'] = async b => {

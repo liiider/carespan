@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import care
 import programs
+import knowledge
 import workspace
 from catalog import checksum, connect, scalar, setup
 
@@ -36,6 +37,10 @@ class Migration(unittest.TestCase):
                 workspace.upgrade_section(c, target)
             if version >= 5:
                 care.save_note(doc, 1, '升级前确认记录')
+            if version >= 6:
+                knowledge.save(doc, dict(confirmed=True, review=True, kind='note', title='虚构指南复核',
+                    source='虚构来源', keywords='材料', applies='核对', exceptions='无', limits='只核对说明',
+                    body='保留既有库的审核版本', request_id='migration'))
 
     def test_interrupt_and_repeat(self):
         for version in range(4, int(workspace.SCHEMA_VERSION)):

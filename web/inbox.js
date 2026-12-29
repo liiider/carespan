@@ -4,6 +4,8 @@ import {
 } from './ui.js'
 import { forwarding } from './followup.js'
 import { kinds } from './records.js'
+import { assistPanel, bindAssist, todoFacts } from './assist.js'
+import { candidates } from './extraction.js'
 
 const labels = { read: '已阅', internal_note: '内部备注', public_reply: '患者回复',
   contact_log: '登记联系', schedule_next: '安排下次随访', complete: '处理结果' }
@@ -71,7 +73,8 @@ function source(item) {
       <p class="prose mt8">${esc(t.payload.rule || '')}</p><p>${esc(t.upload_hint)}</p>${forwarding(item.links)}
     </details>`
   return `<div class="todo-evidence">${summary}
-    ${item.files.map(f => `<div class="between todo-file"><div class="row">${icon('file', 18)}${esc(f.name)}</div>
+    ${item.files.map(f => `<div class="between todo-file"><div><div class="row">${icon('file', 18)}${esc(f.name)}</div>
+      <small class="muted">报告日期　${esc(item.course.reports.find(x => x.file === f.id)?.occurred || '待补充')}</small></div>
       <div class="row"><a target="_blank" rel="noopener" href="${url('attachment', { id: f.id, preview: 1 })}">预览</a>
       <a href="${docLink(f.id)}">下载原件</a></div></div>`).join('')}</div>`
 }
@@ -89,12 +92,13 @@ function actionLog(item) {
       ${a.kind === 'public_reply' ? visibility(a) : a.kind === 'internal_note' ? locked : ''}
       <small>${esc(a.meta.doctor)} · ${a.created}</small></div>
       <p>${esc(a.content)}</p><small>${esc(a.meta.contacted_at || a.meta.due || a.meta.next_due || '')}</small>
+      ${a.meta.draft ? button('open-draft', '起草依据 · v' + a.meta.draft_version, 'plain', `data-id="${a.meta.draft}"`) : ''}
       ${a.kind === 'public_reply' ? `<div class="row reply-tools">${button('copy-answer', '复制回复', 'plain')}
         ${button('register-contact', '登记已联系', 'plain')}</div>` : ''}
     </div>`).join('') || '<p class="muted mt8">暂无处理记录</p>'}</section>`
 }
 
-function show(item, saved) {
+function show(item, saved, resume) {
   const done = item.state === '已办结'
   const active = item.enrollment_state === '在管'
   const latest = item.actions.find(x => ['contact_log', 'public_reply'].includes(x.kind))
@@ -104,14 +108,29 @@ function show(item, saved) {
     <div class="todo-heading"><div class="row"><h2>${esc(item.name)}</h2><span class="muted">${esc(item.code)}</span>${tag(item)}</div>
       <p class="muted">${esc(item.program)} · #${item.eid} · ${item.created.slice(0, 16)}</p>
       ${item.read_at ? badge('已阅', 'good') : button('mark-read', '标记已阅', 'plain')}</div>
-    ${source(item)}
-    <div class="todo-actions" role="group" aria-label="处理待办">${tabs.map(k => button('todo-step',
+    <div class="todo-columns"><div class="todo-left"><div>${source(item)}${candidates(item)}${todoFacts(item.course)}</div>
+    <div class="todo-history">${history(item)}</div></div>
+    <div class="todo-right">${assistPanel(item.course, { id: item.eid, name: item.name, state: item.enrollment_state }, item.id)}
+    <div class="manual-actions"><div class="todo-actions" role="group" aria-label="处理待办">${tabs.map(k => button('todo-step',
       ({ public_reply: '回复患者', schedule_next: '安排随访', complete: '办结' })[k] || labels[k],
       'segment', `data-kind="${k}" aria-pressed="false"`)).join('')}</div>
-    <div id="step"></div>${history(item)}</div>`, 'large')
+    <div id="step"></div></div></div></div></div>`, 'full todo-dialog')
+  const title = document.createElement('small')
+  title.textContent = item.name + ' · ' + item.program + ' · 回执 ' + item.id
+  $('#popup-title').append(title)
+  bindAssist($('.todo-assist'), async id => {
+    const fresh = await get('todo', { id: item.id })
+    if ($('#todo-detail')?.dataset.id !== String(item.id)) return
+    await state.render()
+    show(fresh, 'draft', id)
+  }, resume)
+  const writing = new Map()
   function step(kind) {
+    const previous = $('#todo-form')
+    if (previous) writing.set(previous.dataset.kind, previous)
     for (const el of document.querySelectorAll('.todo-actions button'))
       el.setAttribute('aria-pressed', el.dataset.kind === kind)
+    if (writing.has(kind)) return $('#step').replaceChildren(writing.get(kind))
     const picker = (name, label, items) => `<label class="field"><span>${label}</span><select name="${name}">${options(items)}</select></label>`
     let fields, label
     if (kind === 'public_reply' || kind === 'internal_note') {
@@ -129,6 +148,20 @@ function show(item, saved) {
     }
     $('#step').innerHTML = `<form class="stack" id="todo-form" data-kind="${kind}">${fields}
       <div class="row step-footer">${kind === 'public_reply' ? '<label class="check-line"><input type="checkbox" name="visible_to_patient">患者入口公开</label>' : ''}${submit(label)}</div></form>`
+    if (kind === 'public_reply') {
+      const form = $('#todo-form')
+      const preview = document.createElement('details')
+      preview.innerHTML = '<summary>核对回复预览</summary><p class="prose"></p>'
+      preview.hidden = true
+      form.querySelector('textarea').after(preview)
+      form.oninput = () => {
+        const content = form.elements.content.value.trim()
+        preview.hidden = !content
+        $('summary', preview).textContent = form.elements.visible_to_patient.checked ?
+          '核对公开预览 · ' + item.name : '核对预览 · 仅保存，不公开'
+        $('p', preview).textContent = content
+      }
+    }
     const outcome = $('#todo-form').elements.outcome
     if (outcome) {
       outcome.onchange = () => {

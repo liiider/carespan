@@ -126,8 +126,9 @@ def review(s, d):
 
 
 def series(c, eid, *, all_versions=False):
-    readings = rows(c, """SELECT r.*,n.id AS superseded,d.task,b.id AS todo
+    readings = rows(c, """SELECT r.*,n.id AS superseded,d.task,coalesce(x.todo,b.id) AS todo
                     FROM reading r JOIN document d ON d.id=r.document AND d.eid=r.eid
+                    LEFT JOIN document_detail x ON x.document=d.id AND x.eid=r.eid
                     LEFT JOIN todo b ON b.task=d.task AND b.eid=r.eid
                     LEFT JOIN reading n ON n.previous=r.id AND n.eid=r.eid
                     WHERE r.eid=? AND (? OR n.id IS NULL)

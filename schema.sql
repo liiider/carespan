@@ -155,3 +155,27 @@ CREATE TABLE knowledge_action(
     actor TEXT NOT NULL, created TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
     FOREIGN KEY(item,version) REFERENCES knowledge_version(item,version));
 CREATE INDEX knowledge_history ON knowledge_action(item,id);
+
+-- v7 assistance
+CREATE TABLE assist_draft(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, eid INTEGER NOT NULL REFERENCES enrollment,
+    todo INTEGER REFERENCES todo, request TEXT NOT NULL, request_hash TEXT NOT NULL, created TEXT NOT NULL,
+    question TEXT NOT NULL, mode TEXT NOT NULL, model TEXT NOT NULL, metrics TEXT NOT NULL, summary TEXT NOT NULL,
+    facts TEXT NOT NULL, sources TEXT NOT NULL, basis TEXT NOT NULL, initial_hash TEXT NOT NULL,
+    current_hash TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, discarded TEXT,
+    UNIQUE(owner,request));
+CREATE INDEX draft_eid ON assist_draft(eid,todo,id);
+CREATE TABLE assist_edit(
+    draft INTEGER NOT NULL REFERENCES assist_draft, version INTEGER NOT NULL, author TEXT NOT NULL,
+    reply TEXT NOT NULL, plan TEXT NOT NULL, due TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(draft,version));
+CREATE TABLE assist_use(
+    draft INTEGER NOT NULL, version INTEGER NOT NULL, part TEXT NOT NULL CHECK(part IN ('reply','plan')),
+    action INTEGER UNIQUE REFERENCES todo_action, plan INTEGER UNIQUE REFERENCES followup_plan,
+    visible INTEGER NOT NULL, created TEXT NOT NULL, actor TEXT NOT NULL, PRIMARY KEY(draft,part),
+    FOREIGN KEY(draft,version) REFERENCES assist_edit(draft,version));
+CREATE TABLE reading_candidate(
+    id INTEGER PRIMARY KEY, eid INTEGER NOT NULL REFERENCES enrollment, todo INTEGER NOT NULL REFERENCES todo,
+    metric TEXT NOT NULL, field TEXT NOT NULL, quote TEXT NOT NULL, value TEXT NOT NULL, method TEXT NOT NULL,
+    created TEXT NOT NULL, decision TEXT CHECK(decision IN ('已核实','未采用')),
+    actor TEXT, reviewed TEXT, reason TEXT, reading INTEGER UNIQUE REFERENCES reading,
+    UNIQUE(todo,field,quote));

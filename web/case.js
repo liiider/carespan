@@ -29,6 +29,7 @@ import {
 import { launch, manage } from './followup.js'
 import { timeline, projectTodos } from './inbox.js'
 import { courseBoard } from './course.js'
+import { assistPanel, bindAssist } from './assist.js'
 import { openDrawer } from './chat.js'
 import { kinds, stopped, groupRecords, recordList, showDocument } from './records.js'
 let data,
@@ -116,6 +117,7 @@ function detailBody() {
  <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>已评估 <b>${recorded.size}/${data.metrics.length}</b></span></div>
 </section>
  ${courseBoard(data)}
+ ${assistPanel(data.course, e)}
  ${stage ? `<section class="plan-board"><div><h2>当前阶段计划</h2><p class="muted">基于方案 v${e.ver}</p></div>${badge('阶段 ' + stage.position + ' · ' + stageName(e), 'good')}</section>` : ''}
  <div class="case-grid">
  ${projectTodos(data.todos)}
@@ -172,7 +174,7 @@ actions['filter-task'] = (b) => {
   taskFilter = b.dataset.key
   recentTasks()
 }
-actions['case-doc'] = (b) => showDocument(data.documents.find((d) => d.id === +b.dataset.id))
+actions['case-doc'] = (b) => showDocument(data.documents.find((d) => d.id === +b.dataset.id), data.enrollment.state === '在管')
 actions['case-task'] = async (b) => {
   const gen = state.generation
   const t = await get('task', { id: b.dataset.id })
@@ -315,6 +317,18 @@ export async function caseView(eid, channel, ref, ok, frame) {
       `<div id="dm-content" class="detail-body">${detailBody()}</div>`,
   )
   recentTasks()
+  bindCaseDraft()
+}
+function bindCaseDraft(resume) {
+  const eid = data.enrollment.id
+  bindAssist($('.case-assist'), async id => {
+    const next = await get('overview', { eid })
+    if (data.enrollment.id !== eid || !$('#dm-content')) return
+    data = next
+    $('#dm-content').innerHTML = detailBody()
+    recentTasks()
+    bindCaseDraft(id)
+  }, resume)
 }
 window.addEventListener(
   'care-changed',
@@ -325,6 +339,7 @@ window.addEventListener(
       data = next
       $('#dm-content').innerHTML = detailBody()
       recentTasks()
+      bindCaseDraft()
     }
   }),
 )

@@ -1911,3 +1911,79 @@
   .knowledge-row { grid-template-columns: minmax(0,1fr) auto; }
   #personal-list { padding: 0 12px; }
 }
+
+/* 在待办与个案内直接核对、编辑和逐项确认 */
+.todo-columns { display: grid; grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr); gap: 24px; }
+.todo-columns > div, .assist, .assist-tools > *, .draft-history { min-width: 0; }
+.assist { overflow-wrap: anywhere; scroll-margin: 10px; }
+.todo-assist { padding: 18px 0; }
+.case-assist { padding: 16px 20px; }
+.assist-tools { gap: 10px; }
+.assist-tools strong { font-size: 15px; gap: 6px; }
+.assist [data-target] { flex: 1 1 180px; max-width: min(100%, 360px); }
+.assist-tools select { font-size: 13px; padding: 8px; min-height: 36px; max-width: 100%; }
+.draft-history { max-width: 160px; }
+.draft-history select { width: 100%; }
+.assist .plain, .draft-instruction { font-size: 13px; }
+.assist-facts { color: var(--text); font-size: 14px; line-height: 1.65; }
+.assist-facts p { margin-top: 6px; }
+.draft-instruction, .assist-sources, .assist-message, .draft-review { margin-top: 12px; }
+.assist-sources summary, .draft-log summary { cursor: pointer; color: var(--dark); font-size: 14px; }
+.assist small { font-size: 13px; color: var(--muted); }
+.source-grid, .draft-log { font-size: 14px; }
+.source-grid { margin-top: 12px; }
+.source-grid > *, .draft-log > div { display: grid; gap: 6px; padding-block: 9px; border-top: 1px solid var(--line); }
+.source-grid summary { color: var(--ink); }
+.source-grid .assist-ref summary { color: var(--dark); }
+.draft-summary, .draft-confirm { background: var(--brand-tint); padding: 12px; border-radius: var(--radius-sm); font-size: 14px; }
+.draft-confirm { border: 1px solid var(--brand-ring); }
+.draft-confirm .prose { color: var(--ink); font-size: 15px; }
+.draft-review { gap: 12px; }
+.draft-review .assist-sources { margin: 0; }
+.draft-review .between { flex-wrap: wrap; }
+.draft-review :is(.reply-block,.plan-block) { gap: 8px; }
+.draft-review .plan-block > .row { align-items: end; }
+.draft-review .reply-block > .row { justify-content: space-between; }
+.draft-review textarea[readonly] { background: var(--surface-subtle); color: var(--text); }
+.draft-review .draft-accumulate:empty { display: none; }
+.draft-review textarea { line-height: 1.6; }
+.needs-check { color: var(--warn-ink); }
+@media (max-width: 850px) {
+  .todo-columns { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .assist-tools { gap: 8px; }
+  .case-assist { padding: 14px; }
+  .draft-history { max-width: 100%; }
+  .assist [data-target] { flex-basis: 100%; max-width: none; }
+}
+
+.todo-dialog { --todo-pad: 24px; }
+.todo-dialog .dialog-title {
+  position: sticky;
+  top: calc(-1 * var(--todo-pad));
+  z-index: 4;
+  padding: 14px var(--todo-pad);
+  margin: calc(-1 * var(--todo-pad)) calc(-1 * var(--todo-pad)) 14px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.todo-dialog .dialog-title h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; min-width: 0; }
+.todo-dialog .dialog-title small { color: var(--muted); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
+.todo-dialog .dialog-title .close { flex: none; }
+.todo-dialog .assist { scroll-margin-top: 64px; }
+.todo-history { margin-top: 14px; min-width: 0; }
+.todo-history summary, .manual-actions summary { cursor: pointer; color: var(--dark); font-size: 14px; }
+.todo-columns .log-entry :is(.row, small) { overflow-wrap: anywhere; }
+@media(max-width: 850px) {
+  .todo-left { display: contents; }
+  .todo-history { order: 3; }
+  .todo-dialog .dialog-title h2 { display: grid; }
+  .todo-dialog .dialog-title small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .todo-dialog .assist { scroll-margin-top: 85px; }
+}
+@media(max-width: 700px) {
+  .todo-dialog { --todo-pad: 16px; }
+}
+.measurement-candidates { display: grid; gap: 10px; margin: 14px 0; }
+.measurement-candidates .source-note.pending { background: var(--warn-bg); }
+.measurement-candidates .source-note summary { color: var(--dark); }
+.measurement-candidates .source-note .prose { margin: 6px 0; }

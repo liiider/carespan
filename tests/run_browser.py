@@ -17,7 +17,7 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('course', 'knowledge')
+DIGITAL = ('course', 'knowledge', 'drafts')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
 
@@ -28,7 +28,24 @@ def mock_answer(messages, write, cfg):
     data = prompt.get('当前资料', {})
     question = prompt.get('用户提问', '')
     facts = data.get('系统记录', {})
-    if '本次随访情况如何' in question:
+    if '采集项目' in prompt:
+        import re
+        found = []
+        for metric in prompt['采集项目']:
+            hit = re.search(re.escape(metric['label']) + r'\s*([0-9.]+)\s*' + re.escape(metric['unit']), prompt['患者原话'])
+            if hit:
+                found.append({'key': metric['key'], 'value': hit[1], 'quote': hit[0]})
+        reply = j(found)
+    elif '业务事实' in prompt:
+        record = prompt['业务事实']
+        focus = record.get('本次待办', {})
+        assert 'INTERNAL-ONLY-SECRET' not in j(prompt) and 'HIDDEN-REPLY' not in j(prompt)
+        question = focus.get('患者转交原话', '')
+        received = '已收到您的报告，内容还需核对。' if record['原始资料'] else '已收到您的问题。'
+        reply = j({'summary': '本次' + focus.get('事项', '回顾') + '。' + question,
+                   'reply': received + ''.join(x['正文'] for x in prompt['患者可读说明']),
+                   'plan': '再次核对' + ('报告原件' if record['原始资料'] else '待补充的资料') + '。'})
+    elif '本次随访情况如何' in question:
         assert 'INTERNAL-ONLY-SECRET' not in j(messages) and 'HIDDEN-REPLY' not in j(messages)
         reply = '、'.join(x['status'] for x in facts['提交状态']) + '。' + '。'.join(
             x['content'] for x in facts['医生公开回复'] + facts['个人随访安排'])

@@ -23,6 +23,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 import care
 import chat
 import course
+import drafts
+import extraction
 import consulting
 import followup
 import inbox
@@ -62,6 +64,9 @@ READ = {
     'task': care.task_detail,
     'recipients': followup.recipients,
     'monitor-fields': course.monitor_fields,
+    'case-brief': drafts.brief,
+    'draft-list': drafts.listing,
+    'draft-detail': drafts.detail,
     'todo': inbox.detail,
     'threads': chat.list_threads,
     'thread': chat.thread,
@@ -92,6 +97,10 @@ WRITE = {
     'todo-act': inbox.act,
     'course-note': care.confirm_note,
     'reading-review': course.review,
+    'draft-edit': drafts.edit,
+    'draft-discard': drafts.discard,
+    'draft-apply': drafts.apply,
+    'candidate-review': extraction.review,
     'reextract': care.reextract,
     'submit': care.submission,
     'upload': care.attach,
@@ -281,6 +290,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             owner = owner_for(c, role, token)
             s = Scope(c, owner, legacy_qa=self.server.legacy_qa)
+            if name in ('case-draft', 'extract-readings'):
+                s.medical()
+                require(post, '请提交起草请求', 405)
+                key = text(data.get('request_id'), '请求编号', 80)
+                with self.server.inference_locks[hash(key) % len(self.server.inference_locks)]:
+                    action = drafts.create if name == 'case-draft' else extraction.extract
+                    result = action(s, data, self.server.provider)
+                return self.send_json(result)
             if name == 'model-settings':
                 s.medical()
                 if self.server.fixed_provider is not None:
@@ -434,6 +451,7 @@ def make_server(path, port, provider=None, *, legacy_qa=False, deployment_mode='
     server.db_path = Path(path).resolve()
     server.deployment_mode = deployment_mode
     server.guard = threading.Lock()
+    server.inference_locks = [threading.Lock() for _ in range(64)]
     server.rounds = OrderedDict()
     server.attempts = {}
     server.fixed_provider = provider

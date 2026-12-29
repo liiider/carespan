@@ -3,6 +3,7 @@ import datetime as dt
 import json
 
 import course
+import extraction
 from catalog import j, one, rows, scalar
 from core import choice, date_string, day, found, hydrate, integer, require, stamp, text
 
@@ -125,10 +126,14 @@ def detail(s, d):
         ORDER BY created DESC LIMIT 8""", eid, eid)
     item['plans'] = plans(c, eid)
     item['course'] = course.overview(s, eid, item['plans'], tid)
+    if item['handoff']:
+        item['candidates'] = extraction.listed(c, eid, tid)
+        item['can_extract'] = item['enrollment_state'] == '在管' and any(
+            m['type'] in ('number', 'enum') for m in course.monitor_fields(s, {'eid': eid}))
     return item
 
 
-def act(s, d):
+def act(s, d, *, draft=None):
     s.medical()
     c = s.db
     item = found(one(c, 'SELECT * FROM todo WHERE id=?', integer(d.get('id'))), '待办')
@@ -143,6 +148,8 @@ def act(s, d):
             return detail(s, d)
     state, due, now = item['state'], item['next_due'], stamp()
     meta = {'doctor': scalar(c, "SELECT value FROM meta WHERE key='doctor_name'") or '医生'}
+    if draft:
+        meta.update(draft=draft[0], draft_version=draft[1])
     if request:
         meta['request_id'] = request
     content = ''
@@ -236,6 +243,10 @@ def timeline(s, mid):
         for h in issues_for_timeline(c, eid, mid):
             add('患者转交', h['question'], h['created'], '患者自述', occurred=h['occurred'],
                 todo=h['todo'], status=h['state'], summary=h['summary'])
+        for r in extraction.listed(c, eid):
+            category = 'AI 提取待核对' if r['method'].startswith('AI') else '原话匹配待核对'
+            add('监测候选', r['quote'], r['created'], category,
+                todo=r['todo'], author=r['method'], status=r['decision'] or category)
         for doc in course.documents(c, eid):
             if doc['kind'] not in ('随访记录', '报告'):
                 continue
@@ -256,6 +267,10 @@ def timeline(s, mid):
             add(ACTION[a['kind']], content, a['created'], '流程事件',
                 occurred=meta.get('contacted_at') or a['created'], status=a['state'],
                 author=meta.get('doctor'), todo=a['todo'], visible_to_patient=a['visible_to_patient'])
+        for plan in rows(c, """SELECT p.*,u.actor,u.draft FROM followup_plan p JOIN assist_use u
+                   ON u.plan=p.id AND u.action IS NULL WHERE p.eid=? AND p.member=?""", eid, mid):
+            add('安排下次随访', plan['due'] + '　' + plan['content'], plan['created'], '流程事件',
+                occurred=plan['created'], author=plan['actor'], draft=plan['draft'], status=plan['state'])
         if e['state'] != '在管':
             add('结案', e['state'], e['ended'], '流程事件', occurred=e['ended'], status=e['state'])
     return sorted(reversed(events), key=lambda x: (x['at'] or '', x['registered'] or ''), reverse=True)
