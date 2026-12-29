@@ -98,4 +98,6 @@ python3 -B tests/run_browser.py demo drafts continuity reuse consult workload
 
 前者验证业务、权限、迁移、并发和本机模拟 HTTP 请求。后者需要 Node.js、Playwright 和 Chromium，可用 `PW` 与 `CHROME` 指定模块与可执行文件路径。每组新建独立虚构工作库。截图留在本机 `output/playwright/`。测试不调用付费模型。
 
-上面的六组可直接使用仓库内容。带本机扩展资料时，可运行 `python3 -B tests/run_browser.py` 验证全部 24 组。缺少扩展资料时部分旧 Python 用例会跳过。缺少独立本机解析环境时 `formats` 也会列出跳过。微信真机、目标模型和医生实际评阅另行验证，详见[开发进度](docs/开发进度.md)。
+上面的六组可直接使用仓库内容。运行 `python3 -B tests/run_browser.py` 可执行全部 32 组。缺少扩展资料时部分旧 Python 用例会跳过。缺少独立本机解析环境时 `formats` 也会列出跳过。浏览器默认回归使用停模或模拟服务，`blind` 只在练习库操作，不能计为医生评阅。
+
+本机配置好对应离线权重后，使用 `CARESPAN_DISABLE_PARSER=1 python3 -B tests/qa_inference.py 14 --suite dossier reader memory intents`，在 Chromium 依次核对医生病程、文件、改稿复用和患者多问。另见[真实模型与医生评阅](docs/M5模型评测.md)、[页面计时](docs/M5等待时间.md)。微信真机和目标设备另行验证。

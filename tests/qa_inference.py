@@ -131,8 +131,12 @@ if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('size', choices=['14', '7', '35'], default='14', nargs='?')
-    parser.add_argument('--suite', choices=['files', 'reader', 'intents', 'wiki', 'memory'], default='files')
+    parser.add_argument('--suite',nargs='+',choices=['files','reader','intents','wiki','memory','dossier'],
+                        default=['files'],help='同一服务依次验证，每组使用全新工作库')
     parser.add_argument('--layers', type=int, default=99)
     args = parser.parse_args()
     with inference(args.size, layers=args.layers) as (settings, process, cold):
-        run(args.suite, None, local=settings)
+        for suite in args.suite:
+            if process.poll() is not None:
+                raise RuntimeError('推理服务已停止，剩余组未执行')
+            run(suite,None,local=settings)

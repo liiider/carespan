@@ -17,9 +17,9 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('probe', 'blind', 'files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('probe', 'blind', 'files', 'formats', 'reader', 'intents', 'dossier', 'wiki', 'memory', 'portfolio', 'recovery', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('probe', 'blind', 'files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('probe', 'blind', 'files', 'formats', 'reader', 'intents', 'dossier', 'wiki', 'memory', 'portfolio', 'recovery', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
           'files': 'blank', 'wiki':'blank', 'portfolio':'blank', 'formats': 'blank'}
@@ -116,6 +116,23 @@ def run(name, output, *, local=None):
                 for title, body in [(sample.NOTE_TITLE,sample.NOTE), (sample.TITLE,sample.MANUAL), *sample.SIMILAR,
                                     ('流转长指南', '\f'.join(long.long_pages())), ('缺页手册','请查看下页。\f')]:
                     sample.upload(doc, title, body)
+        elif name=='dossier':
+            from contextlib import closing
+            import qa_workshop
+            from catalog import connect
+            from core import Scope, DOCTOR
+            import m5_baseline as sample
+            with qa_workshop.serving(path,local=local) as (server,site,patients):
+                with closing(connect(path)) as c,c:
+                    sample.upload(Scope(c,DOCTOR),'晨间记录教程','晨间自测变化及随访记录说明，仅用于核对工具检索范围。')
+                name='dossier-local' if local else 'dossier'
+                print(name,path.stem,flush=True)
+                env=dict(os.environ,TEST_PORT=str(server.server_port),TEST_PATIENT_PORT=str(site.server_port),
+                         ARTIFACTS=str(ROOT/'output/playwright/digital'/name),QA_LOCAL='1' if local else '',
+                         TEST_INVITES=j([p['path'] for p in patients]))
+                subprocess.run(['node',str(ROOT/'tests/dossier.cjs')],env=env,check=True)
+            assert not path.with_suffix('.config').exists() or not list(path.with_suffix('.config').iterdir())
+            return
         elif name in ('demo','intents'):
             import qa_demo
             if name == 'intents':
