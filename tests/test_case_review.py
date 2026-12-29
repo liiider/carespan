@@ -66,6 +66,8 @@ class CaseRead(unittest.TestCase):
                 for word in ('6.1 mmol/L','5.8 mmol/L',day(-1),day(-2),'患者自述','医生确认','订正','档案 3'):
                     self.assertIn(word,text)
                 self.assertNotIn('5.9',j(facts))
+                self.assertIn('前次　'+day(-2)+' 07:45\n6.1 mmol/L',text)
+                self.assertIn('最近　'+day(-1)+' 07:45\n5.8 mmol/L',text)
                 self.assertNotIn('电话核对复查资料',text)
         for q in ['晨间漏测是怎么回事，还安排了什么随访？','看看缺测和下次计划',
                   '没有记录读数的那天是什么情况，随后要联系患者做什么？']:

@@ -90,7 +90,7 @@ def panels(facts,labels):
         elif label=='监测变化':
             for change in facts.get('上次以来的变化',[]):
                 if change['current'].get('document'):
-                    line=course.describe_change(change)
+                    line=course.describe_change(change,stacked=True)
                     if not change.get('previous'):
                         line+='\n仅有一个可比较时点，无法核对变化。'
                     lines.append(line)

@@ -216,13 +216,18 @@ def changes(readings, missing):
     return result
 
 
-def describe_change(x):
+def describe_change(x, *, stacked=False):
     """问答、起草共用同一组时间和出处。"""
-    def point(item):
+    def point(item, label=''):
         source = '档案 ' + str(item['document']) if item.get('document') else '回执 ' + str(item['todo'])
         result = '未测 · ' + item['missing'][:80] if item['value'] is None else (str(item['value'])[:80] + ' ' + x['unit']).strip()
         revision = f" · 已订正 v{item['version']}" if item.get('version',1)>1 else ''
+        if stacked:
+            return f"{label}　{item['observed'][:16]}\n{result}\n{item['category']}{revision} · {source}"
         return f"{item['observed'][:16]} {result}（{item['category']}{revision} · {source}）"
+    if stacked:
+        previous = point(x['previous'],'前次') + '\n\n' if x.get('previous') else ''
+        return x['label'] + '\n' + previous + point(x['current'],'最近')
     return x['label'] + '　' + (point(x['previous']) + ' → ' if x.get('previous') else '') + point(x['current'])
 
 
