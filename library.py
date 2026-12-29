@@ -3,6 +3,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import knowledge
 
 from care import decode_file, grade
 from catalog import ROOT, j, index_text, one, rows, scalar
@@ -176,6 +177,8 @@ def save_asset(s, d):
             c.execute('UPDATE asset SET title=?,summary=?,category=?,changed=? WHERE ref=?', (title, summary, category, now, ref))
         return {'ref': ref, 'state': '草稿'}
     c.execute('DELETE FROM article_draft WHERE ref=?', (ref,))
+    if cur and kind == 'article':
+        knowledge.invalidate(c, ref)
     c.execute('UPDATE asset SET title=?,state=?,current=?,category=?,summary=?,changed=?,meta=? WHERE ref=?',
               (title, state, cur+1, category, summary, now, j(meta), ref))
     c.execute('INSERT INTO edition VALUES(?,?,?,?,?,?,?)', (ref, cur+1, title, state, now, body, j(info)))
@@ -190,17 +193,22 @@ def set_state(s, d):
     ref, c = a['ref'], s.db
     if a['kind'] == 'literature':
         if action == 'delete':
+            require(not scalar(c, 'SELECT 1 FROM knowledge_version WHERE origin_ref=?', ref),
+                    '已有知识版本引用此原件，需保留原件供追溯。可停用对应条目。', 409)
             c.execute('DELETE FROM chunks WHERE ref=?', (ref,))
             c.execute('DELETE FROM asset WHERE ref=?', (ref,))
             return {'deleted': ref}
         require(action == 'retry', '操作无效')
         data = scalar(c, 'SELECT content FROM uploaded_library WHERE ref=?', ref)
         require(data, '此文献缺少可重新解析的文件。可上传授权的本地文件单独解析。')
+        knowledge.invalidate(c, ref)
         return parse_upload(c, ref, a['title'], a['filename'], data)
     state_map = {'article': {'archive': '已归档', 'restore': '已发布'}, 'scale': {'disable': '停用', 'enable': '启用'}}
     choice(action, state_map[a['kind']], '操作')
     require(a['current'], '操作不可用')
     state = state_map[a['kind']][action]
+    if state == '已归档':
+        knowledge.invalidate(c, ref)
     c.execute('UPDATE asset SET state=? WHERE ref=?', (state, ref))
     c.execute('DELETE FROM chunks WHERE ref=?', (ref,))
     if state in ('启用', '已发布'):

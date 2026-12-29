@@ -23,11 +23,11 @@ from urllib.parse import parse_qs, quote, urlsplit
 import care
 import chat
 import course
-import evidence
+import consulting
 import followup
 import inbox
-import records
 import library
+import knowledge
 import model
 import model_store
 import programs
@@ -66,6 +66,8 @@ READ = {
     'thread': chat.thread,
     'library': library.listing,
     'asset': library.detail,
+    'knowledge': knowledge.listing,
+    'knowledge-detail': knowledge.detail,
 }
 
 
@@ -98,6 +100,9 @@ WRITE = {
     'asset-save': library.save_asset,
     'asset-state': library.set_state,
     'asset-upload': library.upload,
+    'knowledge-preview': knowledge.preview,
+    'knowledge-save': knowledge.save,
+    'knowledge-disable': knowledge.disable,
     'trial': library.trial,
     'thread-create': chat.new_thread,
 }
@@ -243,26 +248,17 @@ class Handler(BaseHTTPRequestHandler):
                     history = self.server.round_history(key, clear=name == 'exit')
                     if name == 'chat':
                         question = text(data.get('content'), '问题', 4000)
-                        direct = records.patient_answer(scope, eid, question)
-                        if direct:
-                            result = {'answer': direct}
-                        else:
-                            messages, _ = evidence.prepare(scope, eid, question, history)
+                        result, prepared = consulting.prepare(scope, eid, question, history)
                     else:
                         result = followup.consultation(c, key, device['member'], name, data)
-            if name == 'chat' and not direct:
+            if name == 'chat' and prepared:
                 # 推理不占用数据库写锁。回答返回前再次检查换绑、撤销和结案。
-                try:
-                    answer, _ = model.complete(messages, lambda _: None, cfg=self.server.provider)
-                except Fault:
-                    raise Fault('AI 暂不可用，请联系医生', 503)
+                result = consulting.reply(prepared, self.server.provider)
                 with c:
                     c.execute('BEGIN')
                     care.binding(c, token)
-                    scope.enrollment(eid)
-                    answer = re.sub('。{2,}', '。', answer)
-                    self.server.remember_round(key, history, question, answer)
-                    result = {'answer': answer}
+                    consulting.recheck(scope, eid, question, history, prepared)
+                    self.server.remember_round(key, history, question, result['answer'], carry=not prepared[1])
         self.send_json(result, cookie=cookie)
 
     def api(self, role, name, url):
@@ -401,8 +397,10 @@ class Server(ThreadingHTTPServer):
                 return []
             return self.rounds.get(key, (None, []))[1]
 
-    def remember_round(self, key, history, question, answer):
-        messages = history[-4:] + [{'who': 'user', 'content': question}, {'who': 'assistant', 'content': answer[:900]}]
+    def remember_round(self, key, history, question, answer, *, carry):
+        messages = history[-4:] + [{'who': 'user', 'content': question}]
+        if carry:
+            messages.append({'who': 'assistant', 'content': answer[:900], 'record_only': True})
         with self.guard:
             self.rounds[key] = (time.monotonic(), messages)
             self.rounds.move_to_end(key)

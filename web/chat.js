@@ -58,7 +58,7 @@ function msgHtml(a, m) {
       const link =
         x.kind === 'stage'
           ? 'program/' + x.ref + '/full/' + x.version + '-' + x.place
-          : 'knowledge/' + x.kind + '/' + x.ref + (x.kind === 'literature' ? '/' + x.place : '')
+          : 'knowledge/' + x.kind + '/' + x.ref + (x.kind === 'literature' ? '/' + x.place : x.kind === 'personal' ? '/' + x.version : '')
       return `<a class="citation" href="#${esc(link)}">${icon('book', 13)}${esc(x.title)}${x.kind === 'literature' ? ' · 页区 ' + esc(x.place) : ' · v' + esc(x.version)}</a>`
     })
     .join('')

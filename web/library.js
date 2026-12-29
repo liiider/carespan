@@ -30,6 +30,7 @@ import {
   searchBox,
 } from './ui.js'
 import { answers } from './patient-forms.js'
+import { personalView } from './knowledge.js'
 const labels = {
   literature: ['文献指南', '份文档', '搜索标题或正文', '上传文档'],
   scale: ['量表库', '个量表', '搜索名称或代码', '新建量表'],
@@ -70,7 +71,7 @@ function tabStrip(kind) {
       ([id, l]) =>
         `<a href="#${base(id)}" class="${kind === id ? 'current' : ''}">${l[0]}<span>${items.filter((x) => x.kind === id).length}</span></a>`,
     )
-    .join('')}</nav>`
+    .join('')}<a href="#knowledge/personal" class="${kind === 'personal' ? 'current' : ''}">我的数字医生</a></nav>`
 }
 function grid(records) {
   const filtered = records.filter((x) => x.kind === selected && (!category || x.category === category))
@@ -94,11 +95,13 @@ async function search() {
   if (n === iteration && $('#library-list')) grid(res)
 }
 function detailActions(a) {
+  const collect = (a.page?.body?.trim() || a.state === '已发布')
+    ? `<a class="btn" href="#knowledge/personal/from-${esc(a.ref)}/${a.page?.page || 1}">整理为知识</a>` : ''
   const act = (key, label, main = false) =>
     button('asset-state', label, 'btn' + (main ? ' primary' : ''), `data-state="${key}"`)
   if (a.kind === 'literature')
     return (
-      (a.filename
+      collect + (a.filename
         ? `<a href="${url('original', { ref: a.ref })}" class="btn primary">${icon('download', 16)}下载原文件</a>`
         : '') +
       button(
@@ -116,7 +119,7 @@ function detailActions(a) {
       (a.state === '启用' ? act('disable', '停用') : act('enable', '启用'))
     )
   return (
-    button('edit-asset', '编辑', 'btn primary') +
+    collect + button('edit-asset', '编辑', 'btn primary') +
     (a.current ? (a.state === '已归档' ? act('restore', '恢复') : act('archive', '归档')) : '')
   )
 }
@@ -179,6 +182,12 @@ function detail(a) {
  }`
 }
 export async function knowledgeView(type, ref, page, current, frame) {
+  if (type === 'personal') {
+    const all = await get('library')
+    if (!current()) return
+    items = all
+    return personalView(tabStrip(type), ref, page, current, frame)
+  }
   const kind = Object.hasOwn(labels, type) ? type : 'literature'
   if (kind !== selected) {
     query = ''

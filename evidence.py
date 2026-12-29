@@ -1,5 +1,6 @@
 import json
 import re
+import knowledge
 
 from catalog import j
 from lookup import (PREVIOUS, Trace, library_material, plan_material, previous_positions, program_scope,
@@ -33,13 +34,22 @@ def scrub(value, person):
     return mask(value, person) if isinstance(value, str) else value
 
 
-def materials(s, e, question, history=(), trace=None, tools=()):
+def materials(s, e, question, history=(), trace=None, tools=(), selection=None):
     trace = trace or Trace()
     plan = e if e else program_scope(s.db, question)
     if not e:
         s.medical()
-    outline, refs = plan_material(s.db, plan, question, history, s.doctor, trace, tools)
-    refs.extend(library_material(s, e, question, history, trace, tools))
+    outline, refs = [], []
+    if s.bound_member is None:
+        outline, refs = plan_material(s.db, plan, question, history, s.doctor, trace, tools)
+        refs.extend(library_material(s, e, question, history, trace, tools))
+    if selection is None:
+        selection = knowledge.select(s, e, question)
+    if s.doctor and (selection['refs'] or selection['skipped']):
+        trace.run('search_knowledge_base', {'范围': '本人已审核的适用版本'}, lambda: selection,
+                  lambda x: {'来源': [r['title'] + ' v' + str(r['version']) for r in x['refs']],
+                             '排除': [r['reason'] for r in x['skipped']], '冲突': x['conflict']})
+    refs.extend(selection['refs'])
     return outline, refs
 
 
@@ -57,6 +67,9 @@ def excerpts(refs, show_stage_titles):
     data = []
     grouped = {}
     for x in refs:
+        if x['kind'] == 'personal':
+            data.append(knowledge.excerpt(x))
+            continue
         if x['kind'] != 'literature':
             entry = {'来源': source_name(x), '正文': x['body']}
             if x['kind'] == 'stage' and re.search('(?:按|见|参照|参考)[上下]表', x['body']) and '|' not in x['body']:
@@ -83,7 +96,7 @@ def capability_only(question):
         r'.{0,32}问卷(?:吗|呢)?[？?。]*', question))
 
 
-def prepare(s, eid, question, history=(), trace=None, tools=()):
+def prepare(s, eid, question, history=(), trace=None, tools=(), selection=None):
     trace = trace or Trace()
     if eid:
         e = s.enrollment(eid)
@@ -118,7 +131,12 @@ def prepare(s, eid, question, history=(), trace=None, tools=()):
         messages.append({'role': 'user', 'content': j({'用户提问': mask(question, identity)})})
         return messages, []
     context = {'日期': day(), '系统记录': inventory(s, e, question, trace, tools), '参考摘录': '未提供'}
-    outline, refs = materials(s, e, question, history, trace, tools)
+    selection = selection or knowledge.select(s, e, question)
+    outline, refs = materials(s, e, question, history, trace, tools, selection)
+    if selection['conflict']:
+        context['需核对'] = '同一主题资料存在差异，请医生核对。'
+    if selection['skipped'] and s.doctor:
+        context['不适用原因'] = list(dict.fromkeys(x['reason'] for x in selection['skipped']))
     if refs:
         context['参考摘录'] = excerpts(refs, s.doctor)
     if e or outline or refs:
@@ -134,7 +152,8 @@ def prepare(s, eid, question, history=(), trace=None, tools=()):
     if outline and resolved == question:
         context['系统记录']['方案阶段顺序'] = outline
     for m in ([] if standalone or prior else list(history)[-6:]):
-        if m['who'] in ('user', 'assistant'):
+        if m['who'] == 'user' or (m['who'] == 'assistant' and (m.get('record_only') or
+                                                              (not s.doctor and s.bound_member is None))):
             messages.append({'role': m['who'], 'content': mask(m['content'][:900], identity)})
     prompt = scrub({'当前资料': context, '用户提问': resolved}, identity)
     guidance = ['系统记录与参考摘录独立。若系统记录未提供，不得推测个人数据。若参考摘录未提供，禁止引用方案原文或编造安排。两者都未提供时仅回答未查到相关资料。']
@@ -178,11 +197,13 @@ def prepare(s, eid, question, history=(), trace=None, tools=()):
         guidance.append('先按要求核对版本或上轮序号，再逐项写出摘录。标为缺失的方案栏目只能写“栏目名：未查到”。'
                         '阶段名称不代表阶段目标，个人安排不代表方案原文。不得据标题、个人状态或上轮内容补写缺失栏目。')
     if s.doctor:
+        if selection['refs']:
+            guidance.append('审核要点按注明的适用范围、例外与限制使用，工作偏好只影响表达。同主题冲突请并列差异，不能替医生裁定。')
         guidance.append('区分个人旅程、方案、文档、任务和测评。患教文章与文献分别注明出处。'
                         '同一章节若在多处命中，应逐项写出“目录页区”和“正文章标题页区”各自的数字与章名原文。')
     messages[0]['content'] += '\n' + '\n'.join(guidance)
     messages[0]['content'] += '\n直接回复提问者，不复述作答规则或示例。'
     messages.append({'role': 'user', 'content': j(prompt)})
-    citations = [{k: r[k] for k in ('kind', 'ref', 'version', 'place', 'title', 'location') if k in r}
-                 for r in refs] if s.doctor else []
+    citations = [{k: r[k] for k in ('kind', 'ref', 'version', 'place', 'title', 'location', 'source') if k in r}
+                 for r in refs if s.doctor or (s.bound_member is not None and r['kind'] == 'personal')]
     return messages, citations

@@ -138,3 +138,20 @@ CREATE VIEW legacy_document AS SELECT d.* FROM document d
       AND NOT EXISTS(SELECT 1 FROM document_detail x WHERE x.document=d.id AND x.legacy_visible=0)
       AND NOT EXISTS(SELECT 1 FROM task_link l WHERE l.task=d.task)
       AND NOT EXISTS(SELECT 1 FROM attachment a WHERE a.id=d.file AND a.owner LIKE 'handoff:%');
+
+-- v6 knowledge
+CREATE TABLE knowledge_item(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, head INTEGER NOT NULL DEFAULT 0,
+    active INTEGER, revision INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, updated TEXT NOT NULL,
+    FOREIGN KEY(id,active) REFERENCES knowledge_version(item,version) DEFERRABLE INITIALLY DEFERRED);
+CREATE TABLE knowledge_version(
+    item INTEGER NOT NULL REFERENCES knowledge_item, version INTEGER NOT NULL, kind TEXT NOT NULL,
+    title TEXT NOT NULL, body TEXT NOT NULL, scope TEXT NOT NULL, source TEXT NOT NULL,
+    origin_ref TEXT REFERENCES asset, origin TEXT, patient TEXT, author TEXT NOT NULL,
+    created TEXT NOT NULL, reviewer TEXT, reviewed TEXT, PRIMARY KEY(item,version));
+CREATE INDEX knowledge_origin ON knowledge_version(origin_ref);
+CREATE TABLE knowledge_action(
+    id INTEGER PRIMARY KEY, item INTEGER NOT NULL, version INTEGER NOT NULL, action TEXT NOT NULL,
+    actor TEXT NOT NULL, created TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY(item,version) REFERENCES knowledge_version(item,version));
+CREATE INDEX knowledge_history ON knowledge_action(item,id);
