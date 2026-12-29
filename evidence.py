@@ -5,7 +5,7 @@ import knowledge
 from catalog import j
 from lookup import (PREVIOUS, Trace, library_material, plan_material, previous_positions, program_scope,
                     resolve_reference, unavailable_sections)
-from records import inventory
+from records import RECEIPT, inventory
 from core import day
 
 RULES = """你是疾病管理系统的中文 AI 助手。按用户问法简洁作答。输出可直接阅读的中文，分段即可，不显示思考过程。
@@ -144,7 +144,8 @@ def prepare(s, eid, question, history=(), trace=None, tools=(), selection=None):
         if missing:
             context['缺失的方案栏目'] = missing
     referring = PREVIOUS.search(question)
-    standalone = re.search('仅核对|只核对|只查|只报|只列|只返回|仅查|只读|只根据|现在.*任务|当前.*任务', question) and not referring
+    standalone = RECEIPT.search(question) or (re.search(
+        '仅核对|只核对|只查|只报|只列|只返回|仅查|只读|只根据|现在.*任务|当前.*任务', question) and not referring)
     prior = previous_positions(history) if referring and re.search('阶段|中间|序号', question) else []
     resolved = resolve_reference(question, history) if s.doctor else question
     if prior and resolved == question:

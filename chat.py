@@ -7,6 +7,7 @@ from catalog import j, one, rows, scalar
 from core import Fault, day, found, hydrate, integer, require, stamp, text
 from evidence import capability_only, mask, prepare
 from lookup import PREVIOUS, SOURCES, Trace, prior_users
+from records import RECEIPT
 
 
 def list_threads(s, d):
@@ -206,7 +207,7 @@ def plan_reads(s, eid, question, history, selector):
         return {}
     permitted = SOURCES if eid else {k: v for k, v in SOURCES.items() if k.startswith('search_') or k == 'get_program_guideline'}
     member = s.member(s.enrollment(eid)['member']) if eid else None
-    previous = prior_users(history)[:1] if PREVIOUS.search(question) else []
+    previous = prior_users(history)[:1] if PREVIOUS.search(question) and not RECEIPT.search(question) else []
     return selector(mask(question, member), [mask(t[:900], member) for t in previous], permitted)
 
 

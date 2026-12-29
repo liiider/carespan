@@ -2,7 +2,7 @@ import json
 import re
 import course
 
-from inbox import current_plan, plans, public_progress
+from inbox import by_title, current_plan, plans, public_progress
 from care import observed_values
 from catalog import one, rows, scalar
 from core import day, stamp
@@ -17,23 +17,41 @@ REPORT = re.compile('报告|原件|附件|化验单|检查单|检验单|片子|�
 STATUS = re.compile('交上|提交|收到|已阅|看了|看到|看过|转交|上传|进度|交了|交过|交没|收没|交给|收着|查收|传成功|传上|发过去|交成功|传过去')
 INSTRUCTIONS = re.compile('要带|需要带|带哪些|准备|如何上传|怎么上传|注意事项|如何提交|怎么提交|要提交什么|需要.{0,4}材料|哪些报告|'
                           '(?:还要|需要|要不要|要再|需不需要).{0,4}(?:补充|带|发|传|交|原件|报告)|如何补|怎么补|补哪些')
-PAST_FORM = re.compile('选了什么|填了什么|怎么[填写选]的|上次.{0,12}(?:作答|答了|选择|填了|选了)|我.{0,4}(?:上次|之前)的答案')
+PAST_FORM = re.compile('选了什么|填了什么|怎么(?:填[写答]?|写|选)的|上次.{0,12}(?:作答|答了|选择|填了|选了)|'
+                       '我.{0,4}(?:上次|之前)的答案|(?:回执|问卷|随访表|量表).{0,30}(?:答案|勾选|作答|选了|选的|填了什么)')
+EDITION = re.compile('第几版|哪个版|哪一?版|什么版本|什么版号')
+RECEIPT = re.compile(r'回执\s*(?:编号|号码?|单号)?\s*[#＃第:：是为]?\s*(\d+)\s*号?')
+LATEST = re.compile('最近一次|上一?次|最新|最后一次')
 OUTSTANDING = re.compile('还(?:要|需[要]?|得)(?:做|填|交)什么|(?:待交|待填写|待提交|没交|未交|未完成).{0,4}(?:任务|问卷|随访表)|'
                          '(?:任务|问卷|随访表).{0,4}(?:没交|没填|没做|没完成|未交|待交|待提交|未提交|未完成)')
 
 
-def match_progress(c, eid, q, *, doctor=False):
-    date = next((day(offset) for word, offset in [('昨天', -1), ('前天', -2), ('今天', 0)] if word in q), None)
+def query_date(q):
+    date = next((day(offset) for word, offset in [('昨天', -1), ('昨日', -1), ('前天', -2),
+                                                ('今天', 0), ('今日', 0)] if word in q), None)
     explicit = re.search(r'(?:(\d{4})[-年/])?(\d{1,2})[-月/](\d{1,2})日?', q)
     if explicit:
         year, month, date_day = explicit.groups()
         date = f'{year or day()[:4]}-{int(month):02}-{int(date_day):02}'
-    chosen = re.search(r'回执\s*[#第]?\s*(\d{1,16})', q)
+    return date
+
+
+def receipt_number(q):
+    ids = set(RECEIPT.findall(q))
+    if not ids:
+        return None
+    if len(ids) != 1 or len(next(iter(ids))) > 18:
+        return -1
+    return int(next(iter(ids)))
+
+
+def match_progress(c, eid, q, *, doctor=False):
+    date, chosen = query_date(q), receipt_number(q)
     report = bool(REPORT.search(q))
     # 医生问某号回执关联的原件时，原件可来自另一份提交，不能用「本次含附件」过滤掉目标。
-    exact = doctor and chosen
+    exact = doctor and chosen is not None
     data = public_progress(c, eid, date=date, report=report and not exact, handoff='转交' in q and not exact,
-                           receipt=int(chosen[1]) if chosen else None, question=q)
+                           receipt=chosen, question=q)
     # 同日同类多次提交时，用可核对的回执号消歧，绝不拼接另一事项的回复。
     ambiguous = len(data['statuses']) > 1 and (report or REPLY.search(q)) and not re.search('全部|所有|分别', q)
     if ambiguous:
@@ -41,35 +59,59 @@ def match_progress(c, eid, q, *, doctor=False):
     return data, date, ambiguous
 
 
-def patient_answer(s, eid, question):
+def receipt_options(matches, choices, prompt):
+    for x in matches[:5]:
+        if x['receipt']:
+            choices.append({'receipt': x['receipt'], 'title': x['title'], 'time': x.get('submitted') or x['created'],
+                            'prompt': f"回执 {x['receipt']} {prompt}"})
+
+
+def patient_history(c, eid, question, choices, *, editions=False):
+    """从本人正式派发的任务核对回执，只读取回答所需的作答或版号。"""
+    receipt, date = receipt_number(question), query_date(question)
+    if editions:
+        query = """SELECT t.title,t.revision,t.created,b.id AS receipt FROM task t
+            JOIN enrollment e ON e.id=t.eid
+            LEFT JOIN todo b ON b.task=t.id AND b.eid=t.eid AND b.member=e.member AND b.kind='submission'
+            WHERE t.eid=? AND t.kind IN ('article','scale') AND t.revision IS NOT NULL
+            AND EXISTS(SELECT 1 FROM task_link l WHERE l.task=t.id AND l.eid=t.eid AND l.member=e.member)
+            AND (? IS NULL OR b.id=?) AND (? IS NULL OR substr(t.created,1,10)=?) ORDER BY t.id DESC"""
+    else:
+        query = """SELECT t.title,t.response,t.submitted,b.id AS receipt FROM task t
+            JOIN enrollment e ON e.id=t.eid
+            JOIN todo b ON b.task=t.id AND b.eid=t.eid AND b.member=e.member AND b.kind='submission'
+            WHERE t.eid=? AND t.kind IN ('survey','scale') AND t.submitted IS NOT NULL
+            AND (? IS NULL OR b.id=?) AND (? IS NULL OR substr(t.submitted,1,10)=?)
+            ORDER BY t.submitted DESC,t.id DESC"""
+    matches = by_title(rows(c, query, eid, receipt, receipt, date, date), question)
+    if not matches:
+        return '未查到对应的任务版本。' if editions else '未查到对应的已提交问卷或量表。'
+    if len(matches) > 1 and not LATEST.search(question):
+        receipt_options(matches, choices, '当时是第几版？' if editions else '我选了什么？')
+        if not choices:
+            return '请告诉我当时收到的文章或量表标题。'
+        return '您想查哪一份？请发送对应的回执号。\n' + '\n'.join(
+            f"回执 {x['receipt']}　{x['time']}　{x['title']}" for x in choices)
+    target = matches[0]
+    pointer = f"回执 {target['receipt']} · " if target['receipt'] else ''
+    if editions:
+        return pointer + f"当时发给您的是《{target['title']}》第 {target['revision']} 版。"
+    return pointer + target['title'] + ' · ' + target['submitted'][:10] + '\n' + '\n'.join(
+        x['label'] + '　' + str(x['answer']) for x in json.loads(target['response']))
+
+
+def patient_answer(s, eid, question, choices=None):
     """回执、预约、已公开文字不经模型改写。"""
     s.patient()
     s.enrollment(eid)
+    if choices is None:
+        choices = []
     if re.search('找医生|转人工|想.{0,4}提交给医生|怎么.{0,4}转交', question):
         return '在下方输入问题，点“提交给医生”，核对问题和附件后确认提交。'
-    if (re.search('当时|上次|发给我|之前|派发|收到的', question)
-            and re.search('第几版|哪个版|哪一?版|什么版本|什么版号', question)):
-        # 历史版本号可以核对，但不能借此恢复文章授权或重开已交任务。
-        editions = rows(s.db, """SELECT title,revision,created FROM task WHERE eid=? AND revision IS NOT NULL
-                       AND kind IN ('article','scale') ORDER BY id DESC""", eid)
-        title = re.search('《([^》]+)》', question)
-        named = [x for x in editions if x['title'] and (x['title'] == title[1] if title else x['title'] in question)]
-        candidates = named if named or title else editions
-        if not candidates:
-            return '未查到对应的任务版本。'
-        if len({x['title'] for x in candidates}) > 1:
-            return '请告诉我当时收到的文章或量表标题。'
-        current = candidates[0]
-        return f"当时发给您的是《{current['title']}》第 {current['revision']} 版。"
-    if PAST_FORM.search(question) and not REPORT.search(question):
-        answers = rows(s.db, """SELECT title,response,submitted FROM task WHERE eid=? AND submitted IS NOT NULL
-                    AND kind IN ('survey','scale') ORDER BY submitted DESC,id DESC""", eid)
-        named = [x for x in answers if x['title'] and x['title'] in question]
-        if not answers:
-            return '未查到您已提交的问卷或量表。'
-        latest = (named or answers)[0]
-        return latest['title'] + ' · ' + latest['submitted'][:10] + '\n' + '\n'.join(
-            x['label'] + '　' + str(x['answer']) for x in json.loads(latest['response']))
+    if re.search('当时|上次|发给我|之前|派发|收到的|回执', question) and EDITION.search(question):
+        return patient_history(s.db, eid, question, choices, editions=True)
+    if PAST_FORM.search(question) and (not REPORT.search(question) or re.search('问卷|量表|随访表', question)):
+        return patient_history(s.db, eid, question, choices)
     if (OUTSTANDING.search(question) and not REPORT.search(question)
             and not re.search('今天|今日|明天|昨日|昨天|本周|上周', question)):
         tasks = rows(s.db, """SELECT title,due FROM task WHERE eid=? AND submitted IS NULL AND terminated IS NULL
@@ -82,10 +124,9 @@ def patient_answer(s, eid, question):
         active = rows(s.db, """SELECT t.title,t.payload FROM task t JOIN task_link l ON l.task=t.id AND l.eid=t.eid
             WHERE t.eid=? AND t.kind IN ('survey','scale') AND t.submitted IS NULL AND t.terminated IS NULL
             AND l.revoked_at IS NULL AND l.consumed_at IS NULL AND l.expires>? ORDER BY t.id DESC""", eid, stamp())
+        active = by_title(active, question)
         if len(active) > 1:
-            active = [x for x in active if x['title'] in question]
-            if len(active) != 1:
-                return '请告诉我本次随访的标题。'
+            return '请告诉我本次随访的标题。'
         if not active:
             return '未查到正在填写的题目，请联系医生。'
         questions = json.loads(active[0]['payload'])['questions']
@@ -111,8 +152,9 @@ def patient_answer(s, eid, question):
     data, date, ambiguous = match_progress(s.db, eid, question)
     parts = []
     if ambiguous:
+        receipt_options(data['statuses'], choices, '报告收到了吗？医生回复了吗？' if report else '医生回复了吗？')
         parts.append('您想查哪一份？请发送对应的回执号，例如“回执 ' + str(data['statuses'][0]['receipt']) + '”。')
-    if status or report or ambiguous:
+    if status or report or ambiguous or RECEIPT.fullmatch(question.strip(' 。！？?')):
         records = data['statuses']
         label = '报告' if report else '提交'
         for x in records[:5]:
@@ -123,7 +165,7 @@ def patient_answer(s, eid, question):
         if report and records:
             parts.append('报告尚未解析，请联系医生核对原件。')
     if reply and not ambiguous:
-        prefix = len(data['statuses']) > 1
+        prefix = len(data['statuses']) > 1 or RECEIPT.search(question)
         parts.append('医生回复\n' + '\n'.join((f"回执 {x['receipt']}　" if prefix else '') + x['content']
                                      for x in data['replies'][:5]) if data['replies']
                      else '未查到医生公开的回复。')
@@ -187,6 +229,8 @@ def survey_rows(c, eid, completed, doctor, trace):
         source = 'questionnaire' if survey else 'scale'
         answers.append({label: t['title'], '提交日': t['submitted'][:10],
                         '作答': [{'题目': v['label'], '选择': v['answer']} for v in submitted]})
+        if t.get('receipt'):
+            answers[-1]['回执'] = t['receipt']
         if not doctor:
             answers[-1].update(任务类型=source, 任务状态='completed')
             continue
@@ -233,8 +277,8 @@ def inventory(s, e, q, trace, tools):
     if not e:
         return project_list(s)
     eid, c = e['id'], s.db
-    direct = SURVEY.search(q) or 'get_record_entry' in tools
-    if (REPORT.search(q) or REPLY.search(q)) and not re.search('问卷|量表|选项|题目', q):
+    direct = SURVEY.search(q) or PAST_FORM.search(q) or 'get_record_entry' in tools
+    if (REPORT.search(q) or REPLY.search(q)) and not (re.search('问卷|量表|选项|题目', q) or PAST_FORM.search(q)):
         direct = False
     archive = re.search('档案|文档|原始资料|记录来源', q)
     dispatch_query = direct and re.search('派发|下发|发给|发放|发送|分发', q)
@@ -313,19 +357,25 @@ def inventory(s, e, q, trace, tools):
         result.update(trace.run('get_patient_journey', {'enrollment_id': eid}, lambda: journey(c, eid, q),
                                 lambda x: {k: v for k, v in x.items() if k != '推荐依据'}))
     if direct:
-        tasks = rows(c, f"""SELECT id,title,kind,response,submitted,terminated,created FROM {s.task_table} WHERE eid=?
-                    AND kind IN ('survey','scale') ORDER BY submitted DESC,id DESC""", eid)
-        selected = [item for item in tasks if item['title'] and item['title'] in q]
-        if not selected and '体验问卷' in q:
-            selected = [item for item in tasks if '体验问卷' in item['title']]
-        elif not selected:
-            selected = tasks
+        receipt = receipt_number(q)
+        tasks = rows(c, f"""SELECT t.id,t.title,t.kind,t.response,t.submitted,t.terminated,t.created,b.id AS receipt
+                    FROM {s.task_table} t JOIN enrollment e ON e.id=t.eid
+                    LEFT JOIN todo b ON b.task=t.id AND b.eid=t.eid AND b.member=e.member AND b.kind='submission'
+                    WHERE t.eid=? AND t.kind IN ('survey','scale') AND (? IS NULL OR b.id=?)
+                    ORDER BY t.submitted DESC,t.id DESC""", eid, receipt, receipt)
+        selected = by_title(tasks, q)
+        if selected is tasks and '体验问卷' in q:
+            selected = [t for t in tasks if '体验问卷' in t['title']]
+        date = query_date(q)
         if dispatch_query:
-            date = day(-1) if '昨天' in q else day() if '今天' in q else None
             selected = [t for t in selected if (not date or (t['created'] or '')[:10] == date)
                         and (t['kind'] == 'survey' or '量表' in q)]
             result['派发问卷数'] = len(selected)
             result['派发记录'] = [{'标题': t['title'], '派发时间': t['created'], '提交时间': t['submitted'],
                                  '终止时间': t['terminated']} for t in selected[:20]]
+        elif date and (PAST_FORM.search(q) or receipt is not None or re.search('问卷|量表|答题|填答', q)):
+            selected = [t for t in selected if (t['submitted'] or '')[:10] == date]
+        if LATEST.search(q) and PAST_FORM.search(q):
+            selected = selected[:1]
         result.update(survey_rows(c, eid, [t for t in selected if t['submitted']], s.doctor, trace))
     return result

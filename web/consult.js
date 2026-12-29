@@ -17,13 +17,24 @@ function progress(data) {
   </section>`
 }
 
-function answer(node, result, onTransfer) {
+function answer(node, result, onTransfer, onChoice) {
   node.removeAttribute('aria-busy')
   node.replaceChildren()
   const sources = result.sources || []
   const text = document.createElement('p')
-  text.textContent = result.answer
+  text.textContent = result.choices?.length ? '您想查哪一份？' : result.answer
   node.append(text)
+  for (const choice of result.choices || []) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'receipt-choice'
+    b.textContent = choice.title
+    const detail = document.createElement('small')
+    detail.textContent = '回执 ' + choice.receipt + ' · ' + choice.time.slice(0, 16)
+    b.append(detail)
+    b.onclick = () => onChoice(choice.prompt)
+    node.append(b)
+  }
   const label = source => {
     const line = document.createElement('small')
     line.className = 'reply-source'
@@ -132,7 +143,7 @@ export function conversation(data, { root, doctor, assistant, main, request, run
     for (const b of controls) b.disabled = pending || disabled
     if (project) project.disabled = busy || !!round.waiting
     root.querySelector('#files').inert = pending || busy
-    root.querySelectorAll('.quick-ask button,.reply-transfer').forEach(b => { b.disabled = disabled || pending })
+    root.querySelectorAll('.quick-ask button,.reply-transfer,.receipt-choice').forEach(b => { b.disabled = disabled || pending })
   }
 
   function show(session, current, initial = false) {
@@ -263,7 +274,7 @@ export function conversation(data, { root, doctor, assistant, main, request, run
     try {
       const result = await request('consult/chat', { ...params(), content })
       if (!active(current)) return
-      answer(pending, result, () => transfer(content))
+      answer(pending, result, () => transfer(content), q => ask(q))
     } catch (err) {
       if (!active(current)) return
       if (err.status === 401 || err.status === 404 || (err.status === 409 && /已.*结束/.test(err.message))) {

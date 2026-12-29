@@ -26,9 +26,16 @@ def continue_question(question, previous):
     """短追问继承问题的指向。明确提到另一回执、日期或安排时重新定位。"""
     if not previous or URGENT.search(previous) or CLINICAL.search(previous):
         return question
+    if records.RECEIPT.fullmatch(question.strip(' 。！？?')) and not records.RECEIPT.search(previous):
+        if records.EDITION.search(previous) or records.PAST_FORM.search(previous):
+            return previous + '\n' + question
     if (not REFER.search(question) or len(question) > 100 or records.PATH.search(question)
             or re.search(r'昨天|前天|今天|回执|\d+[-月/]\d+', question)):
         return question
+    receipt = records.RECEIPT.search(previous)
+    if (receipt and not re.search('上次|上一|最新|《', question)
+            and (records.REPLY.search(question) or records.PAST_FORM.search(question) or records.EDITION.search(question))):
+        return receipt[0] + ' ' + question
     if REPEAT.search(question) and not records.REPORT.search(question):
         return previous + '\n' + question
     if records.REPLY.search(question) and not records.REPORT.search(question):
@@ -41,7 +48,7 @@ def continue_question(question, previous):
 
 
 def follow_up(question, history):
-    if not REFER.search(question):
+    if not REFER.search(question) and not records.RECEIPT.fullmatch(question.strip(' 。！？?')):
         return question
     previous = ''
     for msg in history[-4:]:
@@ -58,9 +65,11 @@ def prepare(s, eid, question, history):
     if CLINICAL.search(question):
         return {'answer': '涉及您个人的诊疗判断，请直接联系医生确认。', 'transfer': True}, None
     resolved = follow_up(question, history)
-    answer = records.patient_answer(s, eid, resolved)
+    choices = []
+    answer = records.patient_answer(s, eid, resolved, choices)
     if answer:
-        return {'answer': answer, 'record': True, 'transfer': '未解析' in answer or '请联系医生' in answer}, None
+        return {'answer': answer, 'record': True, 'choices': choices,
+                'transfer': '未解析' in answer or '请联系医生' in answer}, None
     selection = knowledge.select(s, e, resolved)
     if selection['conflict']:
         return {'answer': CONFLICT, 'transfer': True}, None

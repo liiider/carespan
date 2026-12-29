@@ -1,6 +1,7 @@
 """医生待办、病程和固定咨询共用的公开投影。"""
 import datetime as dt
 import json
+import re
 
 import course
 import extraction
@@ -42,6 +43,18 @@ def sync_plan(c, eid):
               (eid, value or None, stamp()))
 
 
+def by_title(items, question):
+    """明确点名的标题必须相符，不能在没找到时退回最近的另一份。"""
+    titles = set(re.findall('《([^》]+)》', question))
+    if titles:
+        return [x for x in items if x['title'] in titles]
+    names = {x['title'] for x in items if x['title'] and x['title'] in question}
+    if not names:
+        return items
+    names = {n for n in names if not any(n != other and n in other for other in names)}
+    return [x for x in items if x['title'] in names]
+
+
 def public_progress(c, eid, *, date=None, report=False, handoff=False, receipt=None, question=''):
     # 只从这个白名单投影读取。患者查询不接触操作 meta、内部记录、草稿或文件名。
     statuses = rows(c, """SELECT t.id AS receipt,t.kind,t.title,t.created,
@@ -55,9 +68,7 @@ def public_progress(c, eid, *, date=None, report=False, handoff=False, receipt=N
         AND (? IS NULL OR substr(t.created,1,10)=?) AND (? IS NULL OR t.id=?)
         AND (NOT ? OR t.kind='handoff') AND (NOT ? OR report)
         ORDER BY t.created DESC,t.id DESC""", eid, date, date, receipt, receipt, handoff, report)
-    named = [x for x in statuses if x['title'] and x['title'] in question]
-    if named:
-        statuses = named
+    statuses = by_title(statuses, question)
     if '最近一次' in question or '最新' in question:
         statuses = statuses[:1]
     # 日期限定的是原提交，答复可以在此后任意一天。先选回执，再取这些回执的公开答复。

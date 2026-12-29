@@ -183,6 +183,10 @@ h1 { font-size: 28px; }
 .bubble.urgent { background: var(--danger-bg); color: var(--danger); }
 .bubble .reply-transfer { margin-right: 16px; font-size: 16px; }
 .bubble .reply-transfer:last-child { margin-right: 0; }
+.bubble .receipt-choice { display: block; width: 100%; text-align: left; padding: 10px 12px; margin-top: 9px;
+  color: var(--dark); background: var(--paper); font-size: 16px; line-height: 1.45; overflow-wrap: anywhere;
+  border: 1px solid var(--line); border-radius: 12px; }
+.receipt-choice small { display: block; color: var(--muted); font-size: 14px; }
 .ask-bar { padding-top: 10px; }
 .ask-bar #ask textarea { min-height: 46px; }
 .ask-bar p:not(.error) { font-size: 13px; line-height: 1.5; }
