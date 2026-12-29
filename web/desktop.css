@@ -1765,6 +1765,14 @@
 #todo-form { margin: 14px 0; gap: 10px; }
 #todo-form > .badge { justify-self: start; }
 .step-footer .btn { margin-left: auto; }
+#todo-form :is(.field, select, textarea) { min-width: 0; max-width: 100%; }
+#todo-form > small { color: var(--muted); line-height: 1.55; }
+#todo-form > a { font-size: 14px; }
+@media (max-width: 425px) {
+  .todo-actions:has(> :nth-child(5)) { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .todo-actions:has(> :nth-child(5)) .segment { grid-column: span 2; }
+  .todo-actions:has(> :nth-child(5)) .segment:nth-child(n+4) { grid-column: span 3; }
+}
 .reply-tools { gap: 20px; margin-top: 6px; }
 #contact-form, #outcome:has(select) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
 #contact-form input[type=datetime-local], #outcome input[type=datetime-local] { flex: 1 1 210px; width: auto; max-width: 100%; }
@@ -1972,7 +1980,7 @@
 .todo-dialog .dialog-title h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; min-width: 0; }
 .todo-dialog .dialog-title small { color: var(--muted); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
 .todo-dialog .dialog-title .close { flex: none; }
-.todo-dialog .assist { scroll-margin-top: 64px; }
+.todo-dialog :is(.assist, .manual-actions, .assist-sources, #step, .log-entry, #contact-form) { scroll-margin-top: 72px; }
 @media(min-width: 851px) {
   .todo-dialog .todo-left {
     position: sticky;
@@ -1991,7 +1999,7 @@
   .todo-history { order: 3; }
   .todo-dialog .dialog-title h2 { display: grid; }
   .todo-dialog .dialog-title small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .todo-dialog .assist { scroll-margin-top: 85px; }
+  .todo-dialog :is(.assist, .manual-actions, .assist-sources, #step, .log-entry, #contact-form) { scroll-margin-top: 90px; }
 }
 @media(max-width: 700px) {
   .todo-dialog { --todo-pad: 16px; }

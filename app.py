@@ -306,12 +306,13 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({'ok': True}, cookie=cookie_name+'='+result['token']+'; '+path)
                 return
             owner = owner_for(c, role, token)
-            s = Scope(c, owner, legacy_qa=self.server.legacy_qa)
+            s = Scope(c, owner, legacy_qa=self.server.legacy_qa, session_owner=partial(owner_for, c, role, token))
             if name in ('case-draft', 'extract-readings', 'compare-create'):
                 s.medical()
                 require(post, '请提交起草请求', 405)
                 key = text(data.get('request_id'), '请求编号', 80)
                 with self.server.inference_locks[hash(key) % len(self.server.inference_locks)]:
+                    s.revalidate()
                     action = {'case-draft': drafts.create, 'extract-readings': extraction.extract,
                               'compare-create': comparison.create}[name]
                     result = action(s, data, self.server.provider)

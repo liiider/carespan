@@ -225,6 +225,8 @@ def overview(s, eid, plans, focus=None, *, docs=None, receipts=None, for_context
     if receipts is not None:
         allowed = {d['id'] for d in docs if d['todo'] in receipts}
         notes = [d for d in notes if d['todo'] in receipts or d['source_document'] in allowed]
+        # 医生可以引用同次入组更早的原件。只沿已核对的来源取该份材料，不捎带原回执的回复。
+        allowed.update(d['source_document'] for d in notes if d['todo'] in receipts)
         reports = [d for d in reports if d['id'] in allowed]
     feedback = rows(c, """SELECT a.id,a.todo,a.content,a.created,a.visible_to_patient,b.title
         FROM todo_action a JOIN todo b ON b.eid=a.eid AND b.id=a.todo
@@ -244,7 +246,8 @@ def overview(s, eid, plans, focus=None, *, docs=None, receipts=None, for_context
     if primary and (for_context or focus):
         docs_in_focus = {x['id'] for x in docs if x['todo'] == primary['todo']}
         notes.sort(key=lambda x: not (x['todo'] == primary['todo'] or x['source_document'] in docs_in_focus))
-        reports.sort(key=lambda x: x['todo'] != primary['todo'])
+        docs_in_focus.update(x['source_document'] for x in notes if x['todo'] == primary['todo'] and x['source_document'])
+        reports.sort(key=lambda x: (x['todo'] != primary['todo'], x['id'] not in docs_in_focus))
     missing = []
     measurements = changes(readings, missing)
     for r in readings:
@@ -317,13 +320,18 @@ def model_facts(data, *, monitor_only=False):
     result['患者待提交数'] = len(data['pending'])
     result['患者待提交任务'] = data['pending'][:10]
     result['未解决事项'] = [item(x) for x in data['open'] if x != data['focus']][:5]
-    result['随访记录'] = [{'档案': x['id'], '版本': x['version'], '发生时间': x['occurred'] or '待补充',
+    result['随访记录'] = [{'档案': x['id'], '回执': x['todo'], '版本': x['version'], '发生时间': x['occurred'] or '待补充',
                      '登记时间': x['created'], '依据档案': x['source_document'], '核对依据': x['basis'],
                      '来源': x['category'] or '旧记录待核对', '原文': x['content'][:1500]} for x in data['notes'][:5]]
     primary = data['focus'] or next(iter(data['recent']), {})
     own = [x for x in data['reports'] if x['todo'] == primary.get('todo')]
     result['本次报告份数'] = len(own)
-    reports = own + [x for x in data['reports'] if x['todo'] != primary.get('todo')][:max(0, 10 - len(own))]
+    referenced = {x['依据档案'] for x in result['随访记录']}
+    previous = [x for x in data['reports'] if x['todo'] != primary.get('todo')]
+    linked = [x for x in previous if x['id'] in referenced]
+    reports = own + linked + [x for x in previous if x['id'] not in referenced][:max(0, 10 - len(own) - len(linked))]
+    related = {x['依据档案'] for x in result['随访记录'] if x['回执'] == primary.get('todo')}
+    result['本次关联的历史报告'] = [x['id'] for x in linked if x['id'] in related]
     reviewed = {x['source_document']: x['id'] for x in reversed(data['notes']) if x['source_document']}
     result['原始资料'] = [{'档案': x['id'], '回执': x['todo'], '报告日期': x['occurred'] or '待补充',
                      '收到时间': x['created'], '状态': '已收到，内容未解析',

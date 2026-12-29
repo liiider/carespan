@@ -6,7 +6,7 @@ import re
 import secrets
 import string
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from catalog import j, one, scalar
 
@@ -91,9 +91,13 @@ def day(offset=0):
 
 
 def confirmed_write(s, operation, data, action):
-    """在同一写事务内执行，凭相同请求重试只返回原结果。调用处先核对目标范围。"""
     s.medical()
     require(data.get('confirmed') is True, '请核对后确认')
+    return write_once(s, operation, data, action)
+
+
+def write_once(s, operation, data, action):
+    """调用方先核对权限和目标，在同一写事务内凭请求编号与完整内容重试。"""
     request = text(data.get('request_id'), '请求编号', 80)
     fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     key = (s.owner, operation, request)
@@ -167,6 +171,7 @@ class Scope:
     owner: str
     bound_member: int = None
     legacy_qa: bool = False
+    session_owner: object = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         # 固定咨询仅接受绑定的单一成员，不能叠加家庭或医生权限。
@@ -179,6 +184,11 @@ class Scope:
 
     def medical(self):
         require(self.doctor, '仅医生端可用', 403)
+
+    def revalidate(self):
+        """长请求进入下一段事务时重查登录。绑定设备在咨询入口按轮次另行核验。"""
+        if self.session_owner is not None:
+            require(self.session_owner() == self.owner, '请重新登录', 401)
 
     def patient(self):
         require(not self.doctor, '仅患者端可用', 403)

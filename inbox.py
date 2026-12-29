@@ -5,7 +5,7 @@ import json
 import course
 import extraction
 from catalog import j, one, rows, scalar
-from core import choice, date_string, day, found, hydrate, integer, require, stamp, text
+from core import choice, date_string, day, found, hydrate, integer, require, stamp, text, write_once
 
 ACTION = {'read': '已阅', 'internal_note': '内部备注', 'public_reply': '患者回复',
           'contact_log': '登记联系', 'schedule_next': '安排随访', 'complete': '处理结果'}
@@ -151,10 +151,28 @@ def act(s, d, *, draft=None):
     require(e['member'] == item['member'], '入组归属不符', 409)
     kind = choice(d.get('kind'), ACTION, '操作')
     request = text(d.get('request_id', ''), '操作编号', 80, True)
+
+    def apply():
+        return record_action(c, item, e, kind, d, request, draft)
+
     if request:
-        history = c.execute('SELECT meta FROM todo_action WHERE todo=? AND eid=? AND kind=?', (tid, eid, kind))
-        if any(json.loads(r[0]).get('request_id') == request for r in history):
-            return detail(s, d)
+        write_once(s, 'todo-act', d, apply)
+    else:
+        apply()
+    # 重试时只复用操作回执，重新读取最新状态，不复制整份病程。
+    return detail(s, d)
+
+
+def record_action(c, item, e, kind, d, request, draft):
+    tid, eid = item['id'], item['eid']
+    if request:
+        # 老库的操作只有编号，无从核对当时的全部输入。
+        history = c.execute('SELECT meta FROM todo_action WHERE todo=? AND eid=?', (tid, eid))
+        require(not any(json.loads(r[0]).get('request_id') == request for r in history),
+                '该编号已有历史处理，请刷新后核对', 409)
+    if 'expected_action' in d:
+        last = scalar(c, "SELECT max(id) FROM todo_action WHERE todo=? AND eid=? AND kind!='read'", tid, eid)
+        require(integer(d['expected_action'], 0) == (last or 0), '处理记录已更新，请重新打开这条待办核对', 409)
     state, due, now = item['state'], item['next_due'], stamp()
     meta = {'doctor': scalar(c, "SELECT value FROM meta WHERE key='doctor_name'") or '医生'}
     if draft:
@@ -165,13 +183,19 @@ def act(s, d, *, draft=None):
     visible = kind == 'public_reply' and d.get('visible_to_patient') is True
     if kind == 'read':
         if item['read_at']:
-            return detail(s, d)
+            return tid
         c.execute('UPDATE todo SET read_at=? WHERE id=?', (now, tid))
     elif kind in ('internal_note', 'public_reply'):
         content = text(d.get('content'), ACTION[kind], 4000)
-        if kind == 'public_reply' and state != '已办结':
+        if kind == 'public_reply':
+            require(not visible or e['state'] == '在管', '该入组已结束，无法在患者入口公开', 409)
             state, due = '待反馈', None
     elif kind == 'contact_log':
+        reply = scalar(c, "SELECT max(id) FROM todo_action WHERE todo=? AND eid=? AND kind='public_reply'", tid, eid)
+        if 'reply' in d:
+            require(integer(d['reply']) == reply, '请核对最近一次回复后再登记联系', 409)
+        if reply:
+            meta['reply'] = reply
         method = text(d.get('method', d.get('content')), '联系方式', 120)
         when = timestamp(d.get('contacted_at', now))
         require(when <= now, '联系时间不能晚于现在')
@@ -184,6 +208,8 @@ def act(s, d, *, draft=None):
         date = date_string(d.get('due'))
         require(date >= day(), '随访日期不能早于今天')
         content = text(d.get('content'), '随访内容', 1000)
+        require(not scalar(c, """SELECT 1 FROM followup_plan WHERE eid=? AND state='待发起'
+                    AND due=? AND content=?""", eid, date, content), '已有相同安排，请核对待发事项', 409)
         plan = c.execute("""INSERT INTO followup_plan(eid,member,due,content,state,created,updated)
                          VALUES(?,?,?,?,'待发起',?,?)""", (eid, item['member'], date, content, now, now)).lastrowid
         meta.update(plan=plan, due=date)
@@ -209,9 +235,10 @@ def act(s, d, *, draft=None):
     c.execute("""INSERT INTO todo_action(todo,eid,kind,content,visible_to_patient,meta,created)
                  VALUES(?,?,?,?,?,?,?)""", (tid, eid, kind, content, visible, j(meta), now))
     if kind != 'read':
-        c.execute("""UPDATE todo SET state=?,updated=?,next_due=?,resolved_at=coalesce(resolved_at,?)
-                     WHERE id=?""", (state, now, due, now if state == '已办结' else None, tid))
-    return detail(s, d)
+        resolved = (item['resolved_at'] or now) if state == '已办结' else None
+        c.execute("""UPDATE todo SET state=?,updated=?,next_due=?,resolved_at=?
+                     WHERE id=?""", (state, now, due, resolved, tid))
+    return tid
 
 
 def timestamp(value):

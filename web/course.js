@@ -92,6 +92,16 @@ actions['source-doc'] = async b => {
   if (doc) showDocument(doc, data.enrollment.state === '在管')
 }
 
+export function noteFields(sources, old) {
+  const title = x => [x.todo && '回执 ' + x.todo, x.occurred?.slice(0, 10), '#' + x.id, x.headline.slice(0, 70)].filter(Boolean).join(' · ')
+  return `${field('发生日期（不确定可留空）', 'occurred', old?.occurred?.slice(0, 10) || '', `max="${state.today}"`, 'date')}
+    <label class="field"><span>依据档案</span><select name="source_document">
+      ${options([['', '医生直接记录'], ...sources.map(x => [x.id, title(x)])], old?.source_document || '')}
+    </select></label>
+    ${area('已核实的记录', 'content', old?.content || '', 'required rows="4" maxlength="3500"')}
+    ${field(old ? '修正依据' : '核对方式（选填）', 'basis', '', old ? 'required maxlength="500"' : 'maxlength="500"')}`
+}
+
 actions['write-note'] = async b => {
   const { eid, previous, todo } = b.dataset
   const data = await get('overview', { eid })
@@ -100,12 +110,7 @@ actions['write-note'] = async b => {
   const sources = data.documents.filter(x => x.kind !== '随访记录' && x.kind !== '打卡')
   modal(old ? '修正随访记录' : '记录随访', `<form id="course-note" class="stack" data-eid="${eid}" data-id="${previous || ''}" data-todo="${todo || ''}">
     <p>${esc(data.enrollment.name)} · ${esc(data.enrollment.title)} ${badge('仅医生可见')}</p>
-    ${field('发生日期（不确定可留空）', 'occurred', old?.occurred?.slice(0, 10) || '', `max="${state.today}"`, 'date')}
-    <label class="field"><span>依据档案</span><select name="source_document">
-      ${options([['', '医生直接记录'], ...sources.map(x => [x.id, '#' + x.id + ' ' + x.headline.slice(0, 70)])], old?.source_document || '')}
-    </select></label>
-    ${area('已核实的记录', 'content', old?.content || '', 'required rows="4" maxlength="3500"')}
-    ${field(old ? '修正依据' : '核对方式（选填）', 'basis', '', old ? 'required maxlength="500"' : 'maxlength="500"')}
+    ${noteFields(sources, old)}
     ${foot(old ? '确认修正并保留原记录' : '确认保存记录')}</form>`)
 }
 

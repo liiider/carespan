@@ -15,6 +15,7 @@ from core import Fault, day, require, text
 SYSTEM = """你为医生整理随访沟通草稿。只返回 JSON 对象 {"summary":"供医生阅读的摘要","reply":"给患者的回复草稿","plan":"给患者的下次随访内容草稿"}。
 本次待办是当前问题，其他记录仅作背景。比较时标明日期、数值、单位和来源，只有一个时点不能说有变化。没有日期不能推算。
 只能使用提供的事实和有效资料。区分自述、医生核实、未核实的记录与未解析的文件。报告原件未交给模型，不能解释报告。
+以本次报告份数判定是否新交报告。本次关联的历史报告是医生核实记录引用的先前提交，保留原回执。不得把其他回执的报告说成本次提交。
 摘要说明变化、未办事项、资料缺口和下一步，注明回执或档案。专业资料的限制与例外优先，工作偏好用于表达。材料冲突须并列交给医生。
 回复先回应问题，使用患者能理解的简体中文。禁止泄露内部要点、识别信息、编号、医生笔记和其他患者资料。
 安排由医生决定日期，只草拟要核对的内容。不得给出诊断、治疗、剂量、用药、检查决策，不能自行许诺、预约或声称已执行。
@@ -72,7 +73,9 @@ def sources(data, refs, facts):
     for x in data['reports']:
         if x['id'] not in documents:
             continue
-        add('document', x['id'], '档案 ' + str(x['id']) + ' · 报告',
+        receipt = ' · 回执 ' + str(x['todo']) if x['todo'] else ''
+        label = '关联的历史报告' if x['id'] in facts['本次关联的历史报告'] else '报告'
+        add('document', x['id'], '档案 ' + str(x['id']) + ' · ' + label + receipt,
             '报告日期 ' + (x['occurred'] or '待补充') + ' · 未解析', created=x['created'], file=x['file'])
     for r in data['readings']:
         if r['id'] not in readings:
@@ -93,6 +96,7 @@ def sources(data, refs, facts):
 
 def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), include_hints=True):
     s.medical()
+    s.revalidate()
     e = s.enrollment(eid)
     data = course.overview(s, eid, inbox.plans(s.db, e['id']), todo, for_context=True)
     focus = data['focus']
@@ -100,7 +104,6 @@ def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), inc
     # 个案概览可以展示其他事项的存在。起草时不用别的公开回复替本次作答。
     data['feedback'] = [x for x in data['feedback'] if x['visible_to_patient'] and x['todo'] == current.get('todo')]
     data['readings'] = [x for x in data['readings'] if x['category'] != 'AI 提取待核对']
-    data['reports'].sort(key=lambda x: x['todo'] == current.get('todo'), reverse=True)
     keywords = [question, current.get('question'), current.get('title'), current.get('summary')]
     if current.get('task_kind') == 'monitor' or not current:
         keywords.extend(m['label'] for m in data['changes'][:12])
@@ -171,6 +174,8 @@ def fallback(view, order=gateway.DRAFT_LAYOUT):
     if reports:
         needs_review = any(not x['医生关联记录'] for x in reports)
         received += f"其中有 {facts['本次报告份数']} 份报告" + ('，内容还需核对原件。' if needs_review else '。')
+    elif facts['本次关联的历史报告']:
+        received += '之前提交的报告也已收到。'
     missing = []
     if any(x['报告日期'] == '待补充' for x in reports):
         missing.append('报告日期')
@@ -217,6 +222,10 @@ def parse(raw, view):
     data = json.loads(raw)
     require(isinstance(data, dict) and set(data) == {'reply', 'plan', 'summary'}, '草稿格式不可用')
     result = {k: text(data[k], '草稿', limit) for k, limit in [('reply', 4000), ('plan', 1000), ('summary', 2000)]}
+    if not view['facts']['本次报告份数']:
+        require(not re.search(r'(?:此次|这次|刚刚|刚才|本次|新上传|新交).{0,10}(?:收到|上传|提交|交来|交的).{0,6}报告|'
+                              r'(?:收到|看到了?).{0,5}(?:新|本次|这次|刚刚).{0,6}报告', result['reply']),
+                '本次回执未收到新报告')
     check_patient_draft(result['reply'] + '\n' + result['plan'], view)
     return result
 

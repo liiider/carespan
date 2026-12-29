@@ -17,7 +17,7 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year')
+DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
 
@@ -41,10 +41,12 @@ def mock_answer(messages, write, cfg):
         focus = record.get('本次待办', {})
         assert 'INTERNAL-ONLY-SECRET' not in j(prompt) and 'HIDDEN-REPLY' not in j(prompt)
         question = focus.get('患者转交原话', '')
-        received = '已收到您的报告，内容还需核对。' if record['原始资料'] else '已收到您的问题。'
+        received = '已收到您的报告，内容还需核对。' if record['本次报告份数'] else '已收到您的问题。'
+        if record['本次关联的历史报告']:
+            received += '之前提交的报告也已收到。'
         reply = j({'summary': '本次' + focus.get('事项', '回顾') + '。' + question,
                    'reply': received + ''.join(x['正文'] for x in prompt['患者可读说明']),
-                   'plan': '再次核对' + ('报告原件' if record['原始资料'] else '待补充的资料') + '。'})
+                   'plan': '再次核对' + ('报告原件' if record['本次报告份数'] else '待补充的资料') + '。'})
     elif '本次随访情况如何' in question:
         assert 'INTERNAL-ONLY-SECRET' not in j(messages) and 'HIDDEN-REPLY' not in j(messages)
         reply = '、'.join(x['status'] for x in facts['提交状态']) + '。' + '。'.join(

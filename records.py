@@ -22,7 +22,7 @@ OUTSTANDING = re.compile('还(?:要|需[要]?|得)(?:做|填|交)什么|(?:待�
                          '(?:任务|问卷|随访表).{0,4}(?:没交|没填|没做|没完成|未交|待交|待提交|未提交|未完成)')
 
 
-def match_progress(c, eid, q):
+def match_progress(c, eid, q, *, doctor=False):
     date = next((day(offset) for word, offset in [('昨天', -1), ('前天', -2), ('今天', 0)] if word in q), None)
     explicit = re.search(r'(?:(\d{4})[-年/])?(\d{1,2})[-月/](\d{1,2})日?', q)
     if explicit:
@@ -30,7 +30,9 @@ def match_progress(c, eid, q):
         date = f'{year or day()[:4]}-{int(month):02}-{int(date_day):02}'
     chosen = re.search(r'回执\s*[#第]?\s*(\d{1,16})', q)
     report = bool(REPORT.search(q))
-    data = public_progress(c, eid, date=date, report=report, handoff='转交' in q,
+    # 医生问某号回执关联的原件时，原件可来自另一份提交，不能用「本次含附件」过滤掉目标。
+    exact = doctor and chosen
+    data = public_progress(c, eid, date=date, report=report and not exact, handoff='转交' in q and not exact,
                            receipt=int(chosen[1]) if chosen else None, question=q)
     # 同日同类多次提交时，用可核对的回执号消歧，绝不拼接另一事项的回复。
     ambiguous = len(data['statuses']) > 1 and (report or REPLY.search(q)) and not re.search('全部|所有|分别', q)
@@ -272,7 +274,7 @@ def inventory(s, e, q, trace, tools):
         if review or monitor or (s.doctor and (REPORT.search(q) or '回执' in q)):
             receipts, ambiguous = None, False
             if REPLY.search(q) or REPORT.search(q):
-                scope, date, ambiguous = match_progress(c, eid, q)
+                scope, date, ambiguous = match_progress(c, eid, q, doctor=s.doctor)
                 if date or REPORT.search(q) or '回执' in q:
                     receipts = {x['receipt'] for x in scope['statuses']}
             data = course.overview(s, eid, plans(c, eid), receipts=receipts, for_context=True)
@@ -281,7 +283,7 @@ def inventory(s, e, q, trace, tools):
             result.update(course.model_facts(data, monitor_only=bool(monitor and not review)))
         if ((s.bound_member is not None and re.search('随访|安排|计划', q)) or
                 ((s.doctor or s.bound_member is not None) and (REPLY.search(q) or REPORT.search(q) or STATUS.search(q)))):
-            progress, _, ambiguous = match_progress(c, eid, q)
+            progress, _, ambiguous = match_progress(c, eid, q, doctor=s.doctor)
             if not s.doctor:
                 result['个人随访安排'] = progress['plans'] or '未查到已登记的个人随访安排'
             result['提交状态'] = progress['statuses']

@@ -231,6 +231,7 @@ def respond(s, d, emit, engine=None, selector=None):
     immediate = None
     with c:
         c.execute('BEGIN IMMEDIATE')
+        s.revalidate()
         conv = s.dialogue(d.get('id'))
         cid, eid = conv['id'], conv['eid']
         require((eid is None and d.get('eid') is None) or (eid and eid == integer(d.get('eid'))),
@@ -238,9 +239,12 @@ def respond(s, d, emit, engine=None, selector=None):
         files = files_for(s, d, conv)
         old = one(c, "SELECT * FROM message WHERE conversation=? AND who='user' AND req=?", cid, req)
         if old:
-            require(old['content'] == question, '重复请求的内容不同', 409)
+            require(old['content'] == question and json.loads(old['files'] or '[]') == files,
+                    '重复请求的内容不同', 409)
             previous = one(c, "SELECT content,context FROM message WHERE conversation=? AND who='assistant' AND req=?",
                            cid, req)
+            if not previous and scalar(c, "SELECT 1 FROM message WHERE conversation=? AND req=? AND who='error'", cid, req):
+                raise Fault('上次未能完成回复，请重新提问', 409)
             require(previous, '上次回复尚未完成，请刷新会话', 409)
             immediate = previous['content'], json.loads(previous['context'])
         else:
@@ -257,11 +261,14 @@ def respond(s, d, emit, engine=None, selector=None):
         trace = Trace(emit if s.doctor else None)
         try:
             plan = plan_reads(s, eid, question, history, selector or (model.select_tools if not engine else None))
+            tools = plan.get('names', ())
             with c:
                 c.execute('BEGIN')
+                s.revalidate()
                 s.dialogue(cid)
-                messages, citations = prepare(s, eid, question, history, trace=trace, tools=plan.get('names', ()))
-            answer, metrics = (engine or model.complete)(messages, lambda token: emit('delta', {'text': token}))
+                messages, citations = prepare(s, eid, question, history, trace=trace, tools=tools)
+            # 工具卡实时返回。推理中的文字先留在服务端，避免撤权或中断后仍显示部分过期结论。
+            answer, metrics = (engine or model.complete)(messages, lambda _: None)
             context = {'channel': 'model', 'sources': citations, **metrics}
             if s.doctor:
                 context.update(tools=trace.calls, selection=plan)
@@ -269,12 +276,15 @@ def respond(s, d, emit, engine=None, selector=None):
                 if locations and re.search('出处|来源|页码|第几页|章.*标题|目录', question):
                     tail = '\n\n核对位置\n' + locations
                     answer += tail
-                    emit('delta', {'text': tail})
                     context['locations'] = locations
             with c:
                 c.execute('BEGIN IMMEDIATE')
+                s.revalidate()
                 s.dialogue(cid)
+                require(prepare(s, eid, question, history, tools=tools) == (messages, citations),
+                        '病程或可用资料已变化，请重新提问', 409)
                 add_msg(c, cid, req, 'assistant', answer, context)
+            emit('delta', {'text': answer})
         except Fault as error:
             with c:
                 add_msg(c, cid, req, 'error', error.reason, {'channel': 'error', 'tools': trace.calls if s.doctor else []})

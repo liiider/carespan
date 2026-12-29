@@ -1,12 +1,13 @@
 import {
   $, actions, area, badge, button, empty, esc, field, forms, get, icon, modal, options, post, state, submit,
-  url, values,
+  toast, url, values,
 } from './ui.js'
 import { forwarding } from './followup.js'
 import { kinds } from './records.js'
 import { assistPanel, bindAssist, todoFacts } from './assist.js'
 import { candidates } from './extraction.js'
 import { bindHistory, historyControls, historyFilter } from './history.js'
+import { noteFields } from './course.js'
 
 const labels = { read: '已阅', internal_note: '内部备注', public_reply: '患者回复',
   contact_log: '登记联系', schedule_next: '安排下次随访', complete: '处理结果' }
@@ -103,6 +104,7 @@ function history(item) {
 }
 
 function actionLog(item) {
+  const lastReply = item.actions.find(x => x.kind === 'public_reply')
   return `<section class="action-log"><h3>处理记录</h3>
     ${item.actions.map(a => `<div class="log-entry">
       <div class="row"><b>${labels[a.kind]}</b>
@@ -111,17 +113,29 @@ function actionLog(item) {
       <p>${esc(a.content)}</p><small>${esc(a.meta.contacted_at || a.meta.due || a.meta.next_due || '')}</small>
       ${a.meta.draft ? button('open-draft', '起草依据 · v' + a.meta.draft_version, 'plain', `data-id="${a.meta.draft}"`) : ''}
       ${a.kind === 'public_reply' ? `<div class="row reply-tools">${button('copy-answer', '复制回复', 'plain')}
-        ${button('register-contact', '登记已联系', 'plain')}</div>` : ''}
+        ${a === lastReply ? button('register-contact', '登记已联系', 'plain', `data-reply="${a.id}"`) : ''}</div>` : ''}
     </div>`).join('') || '<p class="muted mt8">暂无处理记录</p>'}</section>`
 }
 
-function show(item, saved, resume) {
+// 未提交的手写内容仅保留到这次关闭待办，不跨患者或回执。
+const pending = new WeakMap()
+function preserve(detail, saved) {
+  const writing = pending.get(detail) || new Map()
+  const form = $('#todo-form', detail)
+  if (form) writing.set(form.dataset.kind, form)
+  writing.delete(saved)
+  writing.delete('complete')
+  return writing
+}
+
+function show(item, saved, resume, writing = new Map()) {
   const done = item.state === '已办结'
   const active = item.enrollment_state === '在管'
   const latest = item.actions.find(x => ['contact_log', 'public_reply'].includes(x.kind))
   const contacted = latest?.kind === 'contact_log'
-  const tabs = ['public_reply', 'internal_note', ...(active ? ['schedule_next'] : []), ...(!done ? ['complete'] : [])]
-  modal('待办详情', `<div id="todo-detail" data-id="${item.id}">
+  const tabs = ['public_reply', ...(active ? ['course_note'] : []), 'internal_note', ...(active ? ['schedule_next'] : []), ...(!done ? ['complete'] : [])]
+  const lastAction = item.actions.find(x => x.kind !== 'read')?.id || 0
+  modal('待办详情', `<div id="todo-detail" data-id="${item.id}" data-eid="${item.eid}" data-action="${lastAction}">
     <div class="todo-heading"><div class="row"><h2>${esc(item.name)}</h2><span class="muted">${esc(item.code)}</span>${tag(item)}</div>
       <p class="muted">${esc(item.program)} · #${item.eid} · ${item.created.slice(0, 16)}</p>
       ${item.read_at ? badge('已阅', 'good') : button('mark-read', '标记已阅', 'plain')}</div>
@@ -129,19 +143,21 @@ function show(item, saved, resume) {
     <div class="todo-history">${history(item)}</div></div>
     <div class="todo-right">${assistPanel(item.course, { id: item.eid, name: item.name, state: item.enrollment_state }, item.id)}
     <div class="manual-actions"><div class="todo-actions" role="group" aria-label="处理待办">${tabs.map(k => button('todo-step',
-      ({ public_reply: '回复患者', schedule_next: '安排随访', complete: '办结' })[k] || labels[k],
+      ({ public_reply: '回复患者', course_note: '记录随访', schedule_next: '安排随访', complete: '办结' })[k] || labels[k],
       'segment', `data-kind="${k}" aria-pressed="false"`)).join('')}</div>
     <div id="step"></div></div></div></div></div>`, 'full todo-dialog')
   const title = document.createElement('small')
   title.textContent = item.name + ' · ' + item.program + ' · 回执 ' + item.id
   $('#popup-title').append(title)
+  const detail = $('#todo-detail')
+  pending.set(detail, writing)
   bindAssist($('.todo-assist'), async id => {
     const fresh = await get('todo', { id: item.id })
-    if ($('#todo-detail')?.dataset.id !== String(item.id)) return
+    if (!detail.isConnected) return
+    const fields = preserve(detail)
     await state.render()
-    show(fresh, 'draft', id)
+    show(fresh, 'draft', id, fields)
   }, resume)
-  const writing = new Map()
   function step(kind) {
     const previous = $('#todo-form')
     if (previous) writing.set(previous.dataset.kind, previous)
@@ -153,7 +169,11 @@ function show(item, saved, resume) {
     if (kind === 'public_reply' || kind === 'internal_note') {
       const reply = kind === 'public_reply'
       label = reply ? '保存回复' : '保存备注'
-      fields = `${reply ? '' : locked}<textarea aria-label="${reply ? '回复内容' : '内部备注'}" name="content" rows="3" required maxlength="4000"></textarea>`
+      const hint = reply ? (done ? '追加回复后需重新登记联系。' : '') : '内部备注仅供处理时查看，助手不引用。'
+      fields = `${hint ? '<small>' + hint + '</small>' : ''}<textarea aria-label="${reply ? '回复内容' : '内部备注'}" name="content" rows="3" required maxlength="4000"></textarea>`
+    } else if (kind === 'course_note') {
+      label = '确认保存记录'
+      fields = `<small>记入本次病程，供医生和个案助手回顾。患者不可见。</small>${noteFields(item.course.reports)}`
     } else if (kind === 'schedule_next') {
       label = '保存安排'
       fields = field('随访日期', 'due', '', `min="${state.today}" required`, 'date') +
@@ -164,7 +184,22 @@ function show(item, saved, resume) {
         '<div id="outcome"></div>'
     }
     $('#step').innerHTML = `<form class="stack" id="todo-form" data-kind="${kind}">${fields}
-      <div class="row step-footer">${kind === 'public_reply' ? '<label class="check-line"><input type="checkbox" name="visible_to_patient">患者入口公开</label>' : ''}${submit(label)}</div></form>`
+      <div class="row step-footer">${kind === 'public_reply' && active ? '<label class="check-line"><input type="checkbox" name="visible_to_patient">患者入口公开</label>' : ''}${submit(label)}</div></form>`
+    if (kind === 'course_note') {
+      const select = $('#todo-form select[name=source_document]')
+      const link = document.createElement('a')
+      link.target = '_blank'
+      link.rel = 'noopener'
+      select.closest('label').after(link)
+      select.onchange = () => {
+        const doc = item.course.reports.find(x => x.id === Number(select.value))
+        link.hidden = !doc
+        if (!doc) return
+        link.href = url('attachment', { id: doc.file, preview: 1 })
+        link.textContent = '预览原件 · ' + doc.headline
+      }
+      select.onchange()
+    }
     if (kind === 'public_reply') {
       const form = $('#todo-form')
       const preview = document.createElement('details')
@@ -174,7 +209,7 @@ function show(item, saved, resume) {
       form.oninput = () => {
         const content = form.elements.content.value.trim()
         preview.hidden = !content
-        $('summary', preview).textContent = form.elements.visible_to_patient.checked ?
+        $('summary', preview).textContent = form.elements.visible_to_patient?.checked ?
           '核对公开预览 · ' + item.name : '核对预览 · 仅保存，不公开'
         $('p', preview).textContent = content
       }
@@ -193,7 +228,7 @@ function show(item, saved, resume) {
     $('#step').scrollIntoView({ block: 'nearest' })
   }
   if (!done && !saved) step('public_reply')
-  if (saved) $('.log-entry')?.scrollIntoView({ block: 'nearest' })
+  if (saved && saved !== 'course_note') $('.log-entry')?.scrollIntoView({ block: 'nearest' })
 }
 
 function contactFields() {
@@ -208,6 +243,7 @@ actions['register-contact'] = b => {
   current?.remove()
   if (expanded) return
   entry.insertAdjacentHTML('beforeend', `<form id="contact-form" class="row" data-kind="contact_log">
+    <input type="hidden" name="reply" value="${b.dataset.reply}">
     ${contactFields()}${$('#todo-detail .segment[data-kind=complete]') ?
       '<label class="check-line"><input type="checkbox" name="complete">同时办结</label>' : ''}
     ${submit('确认登记')}</form>`)
@@ -224,10 +260,19 @@ actions['copy-answer'] = async b => {
 }
 async function save(data) {
   const detail = $('#todo-detail')
-  const item = await post('todo-act', { id: detail.dataset.id, ...data })
+  const { id, eid, action } = detail.dataset
+  let item
+  if (data.kind === 'course_note') {
+    await post('course-note', { todo: id, eid, ...data, confirmed: true })
+    item = await get('todo', { id })
+  } else {
+    item = await post('todo-act', { id, expected_action: action, ...data })
+  }
   if (!detail.isConnected) return
+  const fields = preserve(detail, data.kind)
   await state.render()
-  show(item, data.kind)
+  show(item, data.kind, null, fields)
+  if (data.kind === 'course_note') toast('随访记录已保存，可从本次病程回查')
 }
 actions['mark-read'] = async b => {
   const item = await post('todo-act', { id: $('#todo-detail').dataset.id, kind: 'read' })
@@ -240,6 +285,7 @@ forms['contact-form'] = forms['todo-form'] = async f => {
   const data = values(f)
   const kind = data.method ? 'contact_log' : f.dataset.kind
   f.dataset.request ||= crypto.randomUUID()
+  if (kind === 'course_note') return save({ ...data, kind, request_id: f.dataset.request })
   await save({ ...data, kind, request_id: f.dataset.request, visible_to_patient: kind === 'public_reply' && !!data.visible_to_patient,
     complete: !!data.complete || data.outcome === '已联系，办结', no_feedback: data.outcome === '无需反馈',
     state: data.outcome === '待补充' ? '待补充' : '已办结' })

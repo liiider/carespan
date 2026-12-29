@@ -20,6 +20,7 @@ def listed(c, eid, todo=None):
 def inputs(s, d):
     from evidence import mask
     s.medical()
+    s.revalidate()
     eid, todo = s.enrollment(d.get('eid'))['id'], integer(d.get('todo'))
     h = found(one(s.db, """SELECT h.question,h.member FROM todo t JOIN handoff h
         ON h.id=t.handoff AND h.eid=t.eid AND h.member=t.member WHERE t.eid=? AND t.id=?""", eid, todo), '转交问题')
