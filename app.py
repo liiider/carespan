@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+import budgets
 import care
 import chat
 import course
@@ -249,6 +250,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = {'state': 'approved', 'consult': '/consult'}
         self.send_json(result, cookie=cookie)
 
+    @budgets.timed(budgets.CONSULT)
     def consult_api(self, name, url):
         post = self.command == 'POST'
         token = self.cookie(f'device_binding_{self.server.server_port}')

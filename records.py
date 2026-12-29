@@ -144,6 +144,49 @@ def outstanding(s, eid, question):
     return '\n'.join(lines)
 
 
+def patient_readings(s, eid, question):
+    """只读本人在本次入组的原始任务中填写的值，按实测时间倒排，缺测也占一次。"""
+    s.patient()
+    person = s.enrollment(eid)
+    receipt, date = receipt_number(question), query_date(question)
+    count = re.search(r'(?:最近|近|上|前|最后)([一二两三四五六七八九十\d]+)[次条笔个]', question)
+    numbers = dict(zip('一二三四五六七八九十', range(1, 11)), 两=2)
+    limit = 1 if LATEST.search(question) else 5
+    if count:
+        limit = int(count[1][:3]) if count[1].isdecimal() else numbers.get(count[1], 11)
+    if not 1 <= limit <= 10 or re.search('第.{1,3}次|最早|全部|所有|平均|趋势|比较|变化', question):
+        return '这里只能按时间查本人最近 1 到 10 次填报，请说明要查几次或具体日期。'
+    matches = rows(s.db, """SELECT r.observed,r.value,r.missing,r.metric,b.id AS receipt,t.title
+              FROM reading r JOIN document d ON d.eid=r.eid AND d.id=r.document AND d.kind='监测记录'
+              JOIN task t ON t.eid=d.eid AND t.id=d.task AND t.kind='monitor' AND t.submitted IS NOT NULL
+              JOIN todo b ON b.eid=t.eid AND b.task=t.id AND b.member=? AND b.kind='submission'
+              WHERE r.eid=? AND r.category='患者自述' AND r.previous IS NULL AND r.version=1
+              AND (? IS NULL OR b.id=?) AND (? IS NULL OR substr(r.observed,1,10)=?)
+              ORDER BY r.observed DESC,r.id DESC""", person['member'], eid, receipt, receipt, date, date)
+    matches = by_title(matches, question)
+    periods = (('晨间|早晨|早上|晨起|早间|上午|今早', '晨|早|上午'), ('晚间|晚上|睡前|夜间', '晚|夜|睡前'),
+               ('下午', '下午'), ('餐前', '餐前'), ('餐后', '餐后'), ('空腹', '空腹'))
+    for x in matches:
+        x['metric'] = json.loads(x['metric'])
+    labels = {x['metric']['label'] for x in matches if x['metric']['label'] in question}
+    filters = [pattern for term, pattern in periods if re.search(term, question)]
+    filters.extend(t for t in ('血糖', '血压', '体温', '心率', '体重', '血氧') if t in question)
+    matches = [x for x in matches if (not labels or x['metric']['label'] in labels)
+               and all(re.search(pattern, x['metric']['label']) for pattern in filters)]
+    if not matches:
+        return '本次随访未查到对应的自测填报。这里只能查您在本项目提交的记录。'
+    if len({x['metric']['label'] for x in matches}) > 1:
+        return '请说明要查哪一项自测记录。' + '、'.join(dict.fromkeys(x['metric']['label'] for x in matches))
+    parts = ['患者自述 · 仅列出您当时填报的内容']
+    for x in matches[:limit]:
+        metric = x['metric']
+        raw = '未测 · ' + x['missing'] if x['value'] is None else (str(x['value']) + ' ' + metric.get('unit', '')).strip()
+        parts.append(f"{x['observed']}　{metric['label']}　{raw}　回执 {x['receipt']}")
+    if count and len(matches) < limit:
+        parts.append(f'在本次随访中仅查到以上 {len(matches)} 次填报。')
+    return '\n'.join(parts)
+
+
 def patient_answer(s, eid, question, choices=None):
     """回执、预约、已公开文字不经模型改写。"""
     s.patient()

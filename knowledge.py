@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 
+import concepts
 import course
 from catalog import index_text, j, one, rows, scalar, search
 from core import (DOCTOR, DOCTOR_DEFAULTS, choice, confirmed_write, date_string, day, found, hydrate,
@@ -19,6 +20,15 @@ CONDITIONS = {'all': '不限', 'report': '有报告原件', 'no_report': '尚无
               'reading': '有监测数据', 'missing': '监测有缺项', 'plan': '已有随访安排', 'no_plan': '暂无随访安排'}
 ACTIVE = """SELECT k.id,k.owner,k.head,k.active,k.revision,k.updated,v.* FROM knowledge_item k
             JOIN knowledge_version v ON v.item=k.id AND v.version=k.active WHERE k.owner=?"""
+# 患者路径不读医生标题、正文、原文链接或说明字段。条件仅用于服务端的适用判定。
+PERMITTED = """SELECT k.id,v.item,v.version,v.kind,NULL AS origin,v.patient,
+        json_object('keywords',json_extract(v.scope,'$.keywords'),'exclude',json_extract(v.scope,'$.exclude'),
+                    'group',json_extract(v.scope,'$.group'),'expires',json_extract(v.scope,'$.expires'),'program',json_extract(v.scope,'$.program'),
+                    'when',json_extract(v.scope,'$.when'),'unless',json_extract(v.scope,'$.unless')) AS scope
+        FROM knowledge_item k JOIN knowledge_version v ON v.item=k.id AND v.version=k.active
+        WHERE k.owner=? AND v.reviewer IS NOT NULL AND v.patient IS NOT NULL AND v.kind!='preference'
+        AND (coalesce(json_extract(v.scope,'$.program'),'')='' OR json_extract(v.scope,'$.program')=?)
+        AND (coalesce(json_extract(v.scope,'$.expires'),'')='' OR json_extract(v.scope,'$.expires')>=?)"""
 PRIVATE = re.compile(r'(?:1[3-9](?:[\s-]*\d){9}|\d{17}[\dXx]|[\w.+-]+@[\w.-]+\.\w+|\bCS-[A-Z0-9]{6}\b|'
                      r'(?:病历号|院内号|住院号|MRN)\s*[：:]?\s*[A-Z0-9_-]+|'
                      r'\.(?:pdf|png|jpg|jpeg|heic)(?:\W|$)|/(?:t|invite)/[\w-]+)', re.I)
@@ -246,7 +256,7 @@ def match_reason(v, e, checks, q):
         return '不满足“' + CONDITIONS[v['when']] + '”'
     if v['unless'] in checks:
         return '符合排除条件“' + CONDITIONS[v['unless']] + '”'
-    if any(normalized(word) in q for word in parse_terms(v['exclude'])):
+    if any(concepts.excluded(normalized(word), q) for word in parse_terms(v['exclude'])):
         return '命中例外关键词'
     return ''
 
@@ -260,7 +270,7 @@ def citation(v, patient):
                 limits=v['limits'], origin={k: val for k, val in (v['origin'] or {}).items() if k != 'excerpt'})
 
 
-def select(s, e, question, *, audience=None, public_only=False, drafting=False, ignore=()):
+def select(s, e, question, *, audience=None, public_only=False, drafting=False, ignore=(), circumstances=''):
     """条件先于排序。未授权内容不返回标题或排除原因。排序不是授权依据。"""
     if not s.doctor and s.bound_member is None:
         return dict(refs=[], skipped=[], conflict=False)
@@ -269,10 +279,8 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
     else:
         s.medical()
     patient = not s.doctor or audience == 'patient'
-    sql = ACTIVE + ' AND v.reviewer IS NOT NULL'
-    if patient:
-        sql += " AND v.patient IS NOT NULL AND v.kind!='preference'"
-    items = rows(s.db, sql, DOCTOR)
+    sql = PERMITTED if patient else ACTIVE + ' AND v.reviewer IS NOT NULL'
+    items = rows(s.db, sql, DOCTOR, e['program'] if e else None, day()) if patient else rows(s.db, sql, DOCTOR)
     if not items:
         return dict(refs=[], skipped=[], conflict=False)
     checks = facts(s.db, e)
@@ -290,7 +298,7 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
         if not score and not (not words and v['kind'] == 'preference' and
                               (drafting or re.search('起草|草拟|回复|偏好|工作习惯', question))):
             continue
-        reason = match_reason(v, e, checks, q)
+        reason = match_reason(v, e, checks, q + normalized(circumstances))
         if reason:
             if not patient:
                 skipped.append(dict(title=v['title'], version=v['version'], ref=str(v['id']), reason=reason))
