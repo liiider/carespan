@@ -280,6 +280,7 @@ def select_tools(question, previous, tools, cfg=None):
 
 def complete(messages, on_delta, cfg=None, timeout=80):
     cfg = cfg or disabled('private')
+    require(cfg.get('provider') != 'disabled', cfg['model'], 503)
     spec = payload(cfg, messages)
     started = time.monotonic()
     elapsed = lambda: round((time.monotonic() - started) * 1000)

@@ -206,7 +206,7 @@ export function manage(t, active) {
     ${valid && !link.forwarded_at && active ? button('manual-forward', '标记已转发', 'btn', `data-id="${link.id}"`) + '<span id="link-state"></span>' : ''}
     ${valid && active ? button('revoke-followup', '撤销链接', 'btn danger', `data-id="${link.id}"`) : ''}
     ${active ? button('renew-followup', t.submitted ? '发起补交' : link ? '重发链接' : '生成链接', 'btn primary',
-      `data-task="${t.id}" data-due="${t.due}" data-sent="${t.submitted ? 1 : 0}" data-eid="${t.eid}" data-upload="${t.allow_upload ? 1 : 0}"`) : ''}</div>`
+      `data-task="${t.id}" data-last="${link?.id || 0}" data-due="${t.due}" data-sent="${t.submitted ? 1 : 0}" data-eid="${t.eid}" data-upload="${t.allow_upload ? 1 : 0}"`) : ''}</div>`
 }
 
 actions['close-case-link'] = b => {
@@ -221,12 +221,13 @@ actions['revoke-followup'] = b => confirmAction('撤销链接？', '撤销后无
 }, '确认撤销')
 
 actions['renew-followup'] = b => {
-  const { task, due, sent, eid, upload } = b.dataset
+  const { task, due, sent, eid, upload, last } = b.dataset
   const supplement = sent === '1'
   modal(supplement ? '发起补交' : '签发新链接', `<form class="stack" id="renew-followup" data-task="${task}">
     ${supplement ? `<label class="field"><span>补交内容</span><select name="kind">
       <option value="">沿用原任务</option><option value="report">仅补交报告</option></select></label>
-      ${field('材料提示', 'upload_hint', '', 'maxlength="240"')}` : '<p>新链接签发后，旧链接立即失效。</p>'}
+      ${field('材料提示', 'upload_hint', '', 'maxlength="240"')}` :
+      `<input type="hidden" name="expected_link" value="${last}"><p>${+last ? '新链接签发后，旧链接立即失效。' : '生成链接后，请手动转发给患者。'}</p>`}
     ${field('截止时间', 'expires', expiry(due), 'required', 'datetime-local')}
     ${reportHint}
     ${foot(supplement ? '确认补交' : '确认签发')}</form>`)

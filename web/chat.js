@@ -24,7 +24,7 @@ function doctorMarkup(drawer) {
   return `<div class="doctor-conversation"><div class="messages" aria-live="polite"></div>
  <div class="doctor-composer"><div class="stream-label" role="status"></div>
  <div class="file-list"></div>
- <textarea id="${drawer ? 'drawer-input' : 'doctor-input'}" aria-label="与 AI 助手对话" rows="3" placeholder="输入问题"></textarea>
+ <textarea id="${drawer ? 'drawer-input' : 'doctor-input'}" aria-label="与 AI 助手对话" rows="${drawer ? 2 : 3}" placeholder="输入问题"></textarea>
  <div class="compose-actions"><div class="actions"><button class="attach-btn" title="上传文件（PDF / Word / Excel / 文本 / 图片）" aria-label="上传文件">${icon('paperclip', 20)}</button>
  <input type="file" hidden accept=".pdf,.doc,.docx,.xlsx,.xls,.jpg,.jpeg,.png,.csv,.txt"><small>${modelLabel()}</small></div>
  <button class="btn primary chat-send" id="${drawer ? 'drawer-send' : 'doctor-send'}">发送 ${icon('send', 15)}</button></div></div></div>`
@@ -32,8 +32,8 @@ function doctorMarkup(drawer) {
 function promptEmpty(a) {
   if (!a.doctor) return `<div class="chat-empty">暂时没有咨询记录</div>`
   const sample = a.eid ? '这个项目目前有哪些未完成的任务？' : '知识空间有哪些文献和量表？'
-  return `<section class="assistant-empty"><div class="ai-emblem">${icon('assistant', 30)}</div><h2>${a.eid ? '患者 AI 助手' : '医生助手'}</h2>
- <div class="ai-prompts">${[sample, a.eid ? '核对最近一次问卷的题目和选择' : '有哪些管理方案？', a.eid ? '请派发一份单题体验问卷' : '知识空间有哪些患教文章？'].map((q) => button('quick-ai', q, 'prompt', `data-q="${esc(q)}"`)).join('')}</div></section>`
+  return `<section class="assistant-empty"><div class="ai-emblem">${icon('assistant', 30)}</div><h2>${a.eid ? '个案助手' : '医生助手'}</h2>
+ <div class="ai-prompts">${[...(a.eid ? ['回顾近期病程、上次以来的变化和随访安排'] : []), sample, a.eid ? '核对最近一次问卷的题目和选择' : '有哪些管理方案？', a.eid ? '请派发一份单题体验问卷' : '知识空间有哪些患教文章？'].map((q) => button('quick-ai', q, 'prompt', `data-q="${esc(q)}"`)).join('')}</div></section>`
 }
 function toolCard(call) {
   const pending = call.duration_ms == null
@@ -67,9 +67,22 @@ function msgHtml(a, m) {
     Number.isSafeInteger(context.confirm) && context.confirm > 0 && a.writable && !m.archived
       ? `<div class="draft-row">${button('confirm-survey', '确认派发', 'btn primary small', `data-id="${context.confirm}"`)}</div>`
       : ''
-  const body = `<div class="message-text">${format(m.content)}</div>`
+  const rendered = format(m.content)
+  const body = `<div class="message-text">${context.boundary
+    ? rendered.replace(/^((?:按记录整理|云端仅编排段落)[^\n]*)/, '<span class="boundary">$1</span>')
+      .replace(/\n\n(待处理|已知记录|个人安排|专业依据)\n/g, '<strong class="fact-heading">$1</strong>')
+    : rendered}</div>`
+  const links = (a.doctor && a.eid ? context.case_sources || [] : []).filter(x => Number.isSafeInteger(x.id))
+  const pointers = links.length ? `<details class="case-sources"><summary>核对病程来源（${links.length}）</summary>
+    <div class="row">${links.map(x => button(x.kind === 'document' ? 'source-doc' : 'open-todo',
+      (x.kind === 'document' ? '档案 ' : '回执 ') + x.id, 'btn small', `data-id="${x.id}" data-eid="${a.eid}"`)).join('')}</div>
+    </details>` : ''
+  const task = a.doctor && a.eid && !state.home.legacy_qa && context.channel === 'receipt' &&
+    Number.isSafeInteger(context.task) && context.task > 0
+    ? `<div class="draft-row">${button('case-task', a.writable ? '查看任务与转发' : '查看任务', 'btn small',
+      `data-id="${context.task}" data-eid="${a.eid}"`)}</div>` : ''
   const tools = a.doctor && !m.live ? (context.tools || []).map(toolCard).join('') : ''
-  return `${tools}<div class="ai-msg ai-${m.who}">${docs}${body}${confirm}${sources ? `<details class="sources"><summary>参考资料（${context.sources.length}）</summary>${sources}</details>` : ''}</div>`
+  return `${tools}<div class="ai-msg ai-${m.who}">${docs}${body}${confirm}${task}${pointers}${sources ? `<details class="sources"><summary>参考资料（${context.sources.length}）</summary>${sources}</details>` : ''}</div>`
 }
 function scroll(a) {
   a.messages.scrollTop = a.messages.scrollHeight
@@ -356,7 +369,7 @@ export async function openDrawer(eid, cid = null) {
   document.body.classList.add('drawer-open')
   $('#layer').innerHTML =
     `<button aria-label="收起对话" class="drawer-backdrop" data-act="drawer-close"></button>
- <aside class="patient-drawer" role="dialog" aria-label="患者 AI 助手" aria-modal="true">
+ <aside class="patient-drawer" role="dialog" aria-label="个案助手" aria-modal="true">
  <header class="detail-head"><h1 id="drawer-title">AI 助手 · ${esc(e.name)} · ${esc(e.title)}</h1>
  ${e.state === '在管' ? button('new-chat', icon('plus', 16), 'plain', 'title="新建会话" aria-label="新建个案会话"') : ''}
  ${button('drawer-close', icon('close', 22), 'plain', 'title="收起（对话在后台继续）" aria-label="关闭个案助手"')}</header>${doctorMarkup(true)}</aside>`

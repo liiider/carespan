@@ -139,18 +139,11 @@ def messages(s, eid, view):
 
 
 def record_summary(facts, focus, plans):
-    def point(item, unit):
-        source = '档案 ' + str(item['document']) if item.get('document') else '回执 ' + str(item['todo'])
-        result = '未测 · ' + item['missing'][:80] if item['value'] is None else (str(item['value'])[:80] + ' ' + unit).strip()
-        return f"{item['observed'][:16]} {result}（{item['category']} · {source}）"
-
     lines = []
     if focus:
         lines.append(f"回执 {focus['回执']} · " + (focus.get('患者转交原话') or focus['事项'])[:200])
     for x in facts['上次以来的变化'][:3]:
-        prev = x.get('previous')
-        before = point(prev, x['unit']) + ' → ' if prev else ''
-        lines.append(x['label'] + '　' + before + point(x['current'], x['unit']))
+        lines.append(course.describe_change(x))
     for note in facts['随访记录'][:1]:
         lines.append(f"{note['来源']} · 档案 {note['档案']}　{note['原文'][:120]}")
     for response in facts['对应反馈'][:1]:

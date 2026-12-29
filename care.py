@@ -375,18 +375,27 @@ def task_content(c, d):
     return a['title'], payload, ref, a['current']
 
 
+def task_keys(eid, due, kind, title, payload, ref, revision, allow=False, hint='', parent=None, plan=None):
+    """同一份简单问卷无论从助手或手动发起都只建一次。兼认原助手创建的旧任务。"""
+    current = digest(j(['followup', eid, due, kind, title, payload, ref, revision, allow, hint, parent, plan]))
+    earlier = digest(j([eid, kind, title, due, payload, ref, revision])) if not (allow or hint or parent or plan) else None
+    return current, earlier
+
+
 def dispatch(s, d):
     s.medical()
     e = s.enrollment(d.get('eid'))
     require(d.get('confirmed') is True, '请确认收件人、日期和任务内容')
     due = date_string(d.get('due', day()))
     title, payload, ref, revision = task_content(s.db, d)
-    digest = hashlib.sha256(j([e['id'], d['kind'], title, due, payload, ref, revision]).encode()).hexdigest()
-    tid = scalar(s.db, 'SELECT id FROM task WHERE dedupe=?', digest)
+    current, original = task_keys(e['id'], due, d['kind'], title, payload, ref, revision)
+    tid = scalar(s.db, f'SELECT id FROM {"legacy_task" if s.legacy_qa else "task"} WHERE eid=? AND dedupe IN (?,?)',
+                 e['id'], original, None if s.legacy_qa else current)
     if tid:
         return {'id': tid, 'duplicate': True}
     tid = s.db.execute("""INSERT INTO task(eid,kind,title,due,created,payload,asset,revision,dedupe)
-            VALUES(?,?,?,?,?,?,?,?,?)""", (e['id'], d['kind'], title, due, stamp(), j(payload), ref, revision, digest)).lastrowid
+            VALUES(?,?,?,?,?,?,?,?,?)""", (e['id'], d['kind'], title, due, stamp(), j(payload), ref, revision,
+                                            original if s.legacy_qa else current)).lastrowid
     notice(s.db, e, f'收到新任务「{title}」', task=tid)
     return {'id': tid, 'duplicate': False}
 
@@ -591,7 +600,7 @@ def overview(s, d):
     e = s.enrollment(d.get('eid'), False)
     eid = e['id']
     c = s.db
-    task_list = rows(c, f"""SELECT id,kind,title,due,created,submitted,terminated,termination_reason,asset,revision
+    task_list = rows(c, f"""SELECT id,eid,kind,title,due,created,submitted,terminated,termination_reason,asset,revision
              FROM {s.task_table}
              WHERE eid=? ORDER BY due DESC,id DESC""", eid)
     docs = course.documents(c, eid) if s.doctor else rows(c, f"""SELECT d.*,f.name AS filename FROM {s.document_table} d LEFT JOIN attachment f ON f.id=d.file AND f.eid=d.eid
@@ -616,6 +625,8 @@ def overview(s, d):
 def task_detail(s, d):
     task = task_view(s.task(d.get('id'), False), s.doctor)
     if s.doctor:
+        e = s.enrollment(task['eid'], False)
+        task['recipient'] = dict(name=e['name'], program=e['title'], state=e['state'])
         task['links'] = inbox.links(s.db, task['id'], task['eid'])
         task['todo'] = scalar(s.db, 'SELECT id FROM todo WHERE task=? AND eid=?', task['id'], task['eid'])
     return task

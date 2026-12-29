@@ -163,7 +163,7 @@ function tasks(items) {
           'case-task',
           `<div class="between">${badge(kinds[t.kind])}${taskState(t)}</div><p>${esc(t.title)}</p><small>${esc(t.due)}${t.revision ? ' · v' + t.revision : ''}</small>`,
           'case-item',
-          `data-id="${t.id}"`,
+          `data-id="${t.id}" data-eid="${t.eid}"`,
         ),
       )
       .join('') || empty('暂无符合条件的任务')
@@ -189,15 +189,17 @@ actions['case-doc'] = (b) => showDocument(data.documents.find((d) => d.id === +b
 actions['case-task'] = async (b) => {
   const gen = state.generation
   const t = await get('task', { id: b.dataset.id })
-  if (gen !== state.generation || t.eid !== data.enrollment.id) return
+  if (gen !== state.generation || !b.isConnected) return
+  if (t.eid !== Number(b.dataset.eid)) throw new Error('当前入组与任务不符，请重新打开个案')
   modal(
     t.title,
-    `<p class="subtle">${esc(t.due)} · ${kinds[t.kind]} · ${taskState(t)}${t.revision ? ' · v' + t.revision : ''}</p>
+    `<p>${esc(t.recipient.name)} · ${esc(t.recipient.program)} · 入组 ${t.eid}</p>
+ <p class="subtle mt8">${esc(t.due)} · ${kinds[t.kind]} · ${taskState(t)}${t.revision ? ' · v' + t.revision : ''}</p>
  ${terminated(t) ? `<p class="muted mt8">${esc(t.terminated)} ${esc(t.termination_reason)}</p>` : ''}
  ${t.payload.questions?.map((q, i) => `<section class="summary-card"><b>${i + 1}. ${esc(q.label)}</b><p>${q.options.map((o) => esc(o.label)).join(' / ')}</p>${t.response ? `<p>回答　${esc(t.response[i].answer)}</p>` : ''}</section>`).join('') || `<p class="prose space">${format(t.payload.body)}</p>`}
  ${t.payload.fields?.map(x => `<p>${esc(x.label)} · ${esc(x.unit)}</p>`).join('') || ''}
  ${t.kind === 'monitor' && t.response ? t.response.map(r => `<p>${esc(r.observed)}　${esc(r.label)}　${esc(r.answer)}</p>`).join('') : ''}
- ${manage(t, !terminated(t) && data.enrollment.state === '在管')}`,
+ ${manage(t, !terminated(t) && t.recipient.state === '在管')}`,
   )
 }
 actions['decision-basis'] = (b) => {

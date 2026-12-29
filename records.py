@@ -53,7 +53,10 @@ def match_progress(c, eid, q, *, doctor=False):
     data = public_progress(c, eid, date=date, report=report and not exact, handoff='转交' in q and not exact,
                            receipt=chosen, question=q)
     # 同日同类多次提交时，用可核对的回执号消歧，绝不拼接另一事项的回复。
-    ambiguous = len(data['statuses']) > 1 and (report or REPLY.search(q)) and not re.search('全部|所有|分别', q)
+    overview = (doctor and not date and not report and not re.search('转交|《|那一|那份|哪一|某次', q)
+                and re.search('病程|历次|上次以来|回顾', q))
+    ambiguous = (len(data['statuses']) > 1 and (report or REPLY.search(q)) and not overview
+                 and not re.search('全部|所有|分别', q))
     if ambiguous:
         data['replies'] = []
     return data, date, ambiguous
@@ -183,6 +186,22 @@ def project_list(s):
             'SELECT title,current FROM program WHERE archived=0 ORDER BY rowid')],
             '本机在管入组数': scalar(s.db, "SELECT count(*) FROM enrollment WHERE state='在管'"),
             '知识目录': rows(s.db, 'SELECT kind AS 类别,title AS 名称,state AS 状态 FROM asset ORDER BY rowid')}
+
+
+def case_sources(facts):
+    """只从服务端本轮取到的结构化字段生成入口，绝不把回答或患者原话当作跳转目标。"""
+    links = {}
+    def add(kind, key):
+        if type(key) is int and key > 0:
+            links[kind, key] = dict(kind=kind, id=key)
+    for name in ('上次以来的变化', '随访记录', '原始资料', '近期病程', '最近填答记录', '提交状态',
+                 '医生公开回复', '对应反馈', '监测序列', '观测记录', '待补充与待核实', '未解决事项'):
+        for x in facts.get(name, []):
+            for point in (x.get('current'), x.get('previous'), x):
+                if point:
+                    add('document', point.get('档案') or point.get('来源档案') or point.get('document'))
+                    add('receipt', point.get('回执') or point.get('receipt') or point.get('todo'))
+    return list(links.values())
 
 
 def task_facts(tasks, question, patient):
@@ -326,6 +345,11 @@ def inventory(s, e, q, trace, tools):
             if ambiguous:
                 data['feedback'] = []
             result.update(course.model_facts(data, monitor_only=bool(monitor and not review)))
+            if receipts is not None and not wants_task:
+                # 指定哪份作答或资料时不附上其他尚未提交任务的标题，避免把筛选后的条数当成总数。
+                result.pop('患者待提交数', None)
+                result.pop('患者待提交任务', None)
+                result.pop('医生待处理数', None)
         if ((s.bound_member is not None and re.search('随访|安排|计划', q)) or
                 ((s.doctor or s.bound_member is not None) and (REPLY.search(q) or REPORT.search(q) or STATUS.search(q)))):
             progress, _, ambiguous = match_progress(c, eid, q, doctor=s.doctor)

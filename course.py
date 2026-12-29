@@ -203,6 +203,15 @@ def changes(readings, missing):
     return result
 
 
+def describe_change(x):
+    """问答、起草共用同一组时间和出处。"""
+    def point(item):
+        source = '档案 ' + str(item['document']) if item.get('document') else '回执 ' + str(item['todo'])
+        result = '未测 · ' + item['missing'][:80] if item['value'] is None else (str(item['value'])[:80] + ' ' + x['unit']).strip()
+        return f"{item['observed'][:16]} {result}（{item['category']} · {source}）"
+    return x['label'] + '　' + (point(x['previous']) + ' → ' if x.get('previous') else '') + point(x['current'])
+
+
 def documents(c, eid):
     return rows(c, """SELECT d.*,f.name AS filename,x.author,x.occurred,x.category,x.basis,
                 x.source_document,x.previous,coalesce(x.version,1) AS version,n.document AS superseded,

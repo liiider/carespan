@@ -339,7 +339,8 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'chat':
                 require(post, '请提交提问', 405)
                 cfg = self.server.provider
-                return chat.respond(s, data, self.emit, engine=partial(gateway.answer, cfg=cfg),
+                return chat.respond(s, data, self.emit, engine=partial(
+                                    gateway.answer, cfg=cfg, allow_records=s.doctor and not self.server.legacy_qa),
                                     selector=partial(gateway.select, cfg=cfg))
             if name in ('original', 'attachment'):
                 require(not post, '下载请求无效', 405)

@@ -97,8 +97,8 @@ def create(s, d, *, supplement=False):
     hint = text(d.get('upload_hint', parent['upload_hint'] if parent else ''), '材料提示', 240, True) if allow else ''
     pid = parent['id'] if parent else None
     plan = integer(d['plan']) if d.get('plan') is not None else None
-    key = care.digest(j(['followup', e['id'], due, kind, title, payload, ref, revision, allow, hint, pid, plan]))
-    tid = scalar(c, 'SELECT id FROM task WHERE dedupe=?', key)
+    key, old = care.task_keys(e['id'], due, kind, title, payload, ref, revision, allow, hint, pid, plan)
+    tid = scalar(c, 'SELECT id FROM task WHERE eid=? AND dedupe IN (?,?)', e['id'], key, old)
     if tid:
         # 原始令牌不落库。重试只确认原任务，补领链接必须显式重发。
         return {'id': tid, 'task': tid, 'eid': e['id'], 'duplicate': True}
@@ -120,6 +120,10 @@ def reissue(s, d):
     t = s.task(d.get('task', d.get('id')))
     require(not t['submitted'] and not t['terminated'] and not t['termination_reason'], '任务已结束', 409)
     e = s.enrollment(t['eid'])
+    if 'expected_link' in d:
+        require(d.get('confirmed') is True, '请确认签发链接')
+        current = scalar(s.db, 'SELECT coalesce(max(id),0) FROM task_link WHERE eid=? AND task=?', e['id'], t['id'])
+        require(integer(d['expected_link'], 0) == current, '链接已更新，请重新打开任务核对', 409)
     expires = deadline(d, t['due'])
     if t['allow_upload']:
         check_reports(s, d, e['id'])

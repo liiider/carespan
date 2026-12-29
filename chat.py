@@ -7,7 +7,7 @@ from catalog import j, one, rows, scalar
 from core import Fault, day, found, hydrate, integer, require, stamp, text
 from evidence import capability_only, mask, prepare
 from lookup import PREVIOUS, SOURCES, Trace, prior_users
-from records import RECEIPT
+from records import RECEIPT, case_sources
 
 
 def list_threads(s, d):
@@ -77,8 +77,8 @@ def parse_survey(question):
 
 def draft_message(e, spec):
     opts = '、'.join(spec['options'])
-    return (f'请确认本次问卷内容。\n\n当前项目：{e["title"]}\n标题：{spec["title"]}\n'
-            f'题目：{spec["question"]}\n选项：{opts}\n日期：{day()}\n\n单选，不计分。待确认派发。')
+    return (f'请确认本次问卷内容。\n\n收件人：{e["name"]} · {e["title"]} · 入组 {e["id"]}\n标题：{spec["title"]}\n'
+            f'题目：{spec["question"]}\n选项：{opts}\n日期：{day()}\n\n单选，不计分。仅本次入组的患者可填，待确认派发。')
 
 
 def confirmation_target(c, cid, question, confirm):
@@ -159,6 +159,8 @@ def perform(s, conversation, req, question, confirm):
             if ('体验' not in question and '示例' not in question) or quoted(question) or re.search('标题|题目|选项|问题', question):
                 return '请提供问卷标题、单选题目和至少两个选项。先核对文字，确认后再派发。', {'channel': 'notice'}
             spec = EXPERIENCE.copy()
+            if not s.legacy_qa:
+                spec['title'] = '阅读体验问卷'
         spec['due'] = day()
         aid = c.execute('INSERT INTO action_request(conversation,request_key,payload) VALUES(?,?,?)',
                         (cid, req, j(spec))).lastrowid
@@ -166,7 +168,8 @@ def perform(s, conversation, req, question, confirm):
             return draft_message(e, spec), {'channel': 'draft', 'confirm': aid}
     result = dispatch(s, {**spec, 'kind': 'survey', 'confirmed': True, 'eid': e['id']})
     c.execute('UPDATE action_request SET task=? WHERE id=?', (result['id'], aid))
-    header = '同一问卷已存在，本次未重复派发。' if result['duplicate'] else '已派发 1 项任务。'
+    header = '同一问卷已存在，本次未重复派发。' if result['duplicate'] else (
+        '已派发 1 项任务。' if s.legacy_qa else '已创建 1 项任务，请核对链接后手动转发。')
     answer = (f'{header}\n\n项目：{e["title"]}\n问卷：{spec["title"]}\n'
               f'题目：{spec["question"]}\n选项：{"、".join(spec["options"])}\n'
               f'截止日期：{spec["due"]}\n\n单选，不计分。未发送站外通知。')
@@ -273,6 +276,9 @@ def respond(s, d, emit, engine=None, selector=None):
             context = {'channel': 'model', 'sources': citations, **metrics}
             if s.doctor:
                 context.update(tools=trace.calls, selection=plan)
+                if eid and not s.legacy_qa:
+                    data = json.loads(messages[-1]['content']).get('当前资料', {})
+                    context['case_sources'] = case_sources(data.get('系统记录', {}))
                 locations = page_locations(citations, answer)
                 if locations and re.search('出处|来源|页码|第几页|章.*标题|目录', question):
                     tail = '\n\n核对位置\n' + locations
