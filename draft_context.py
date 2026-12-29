@@ -4,6 +4,7 @@ import json
 import re
 
 import course
+import draft_reply
 import evidence
 import gateway
 import inbox
@@ -106,7 +107,9 @@ def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), inc
     s.medical()
     s.revalidate()
     e = s.enrollment(eid)
-    data = course.overview(s, eid, inbox.plans(s.db, e['id']), todo, for_context=True)
+    narrow = todo is not None and draft_reply.focused(question)
+    data = course.overview(s, eid, inbox.plans(s.db, e['id']), todo, for_context=True,
+                           receipts={todo} if narrow else None)
     focus = data['focus']
     current = focus or next(iter(data['recent']), {})
     # 个案概览可以展示其他事项的存在。起草时不用别的公开回复替本次作答。
@@ -120,7 +123,7 @@ def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), inc
     refs = selected['refs']
     if include_hints and selected['conflict']:
         data['missing'].append({'text': '相同主题的专业依据不一致，请核对差异'})
-    facts = course.model_facts(data)
+    facts = course.model_facts(data,full_notes=True)
     facts.update(项目=e['title'], 方案版本=e['ver'], 当前阶段=e['stage_title'] or '未记录')
     stage = course.stage_fact(s, e)
     if stage:
@@ -135,12 +138,23 @@ def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), inc
     if not question:
         from concepts import CONCEPTS
         topic += ' ' + ' '.join(x.name for x in CONCEPTS if x.matches(query))
-    reading = (reader.for_doctor(s, topic, budget=DRAFT, optional=not question,
+    writing = (focus and any(r['category'] in ('experience','rule','preference') for r in refs)
+               and draft_reply.writing(question) and
+               not reader.match_names(reader.authorized(s.db),question))
+    reading = (reader.Reading(stop='按本次病程与已审核做法起草') if writing else
+               reader.for_doctor(s, topic, budget=DRAFT, optional=not question,
                                   exclude={str(x['ref']) for x in selected['skipped']})
                if topic.strip() and not public_only else reader.Reading(stop='未选个人文件'))
     evidence_list.extend(dict(x, id=x['ref'], label=reader.label(x)) for x in reading.refs)
     view = dict(facts=facts, knowledge=refs, sources=evidence_list, question=question,
                 conflict=selected['conflict'], skipped=selected['skipped'])
+    if narrow and sum(x['category'] in ('experience','rule') for x in refs)>1:
+        # 补问的主题由医生指定。再次匹配只改变已入选做法的优先次序，不能绕过原问题中的限制。
+        asked=knowledge.select(s,e,question,drafting=True,public_only=public_only,
+                               ignore=ignore,circumstances=query)
+        priority=[x['ref'] for x in asked['refs'] if x in refs and x['category'] in ('experience','rule')]
+        if priority:
+            view['priority']=priority
     if reading.gaps:
         view['file_gaps'] = reading.gaps
         if '冲突' in reading.stop:
@@ -178,6 +192,11 @@ def messages(s, eid, view):
         data['原文参考'] = originals
     if view.get('file_gaps'):
         data['阅读缺口'] = view['file_gaps']
+    if draft_reply.missing_list(view):
+        system += ('\n本次患者询问材料，目前没有可直接答复的适用清单。'
+                   '每个字段只写一句。摘要注明这个缺口。回复确认收到问题，说明具体要求还需医生核实。'
+                   '计划只写核对这个要求。不得列举物品、要求对方准备或提供信息，不承诺可以免交。'
+                   '不得让患者等待或许诺答复，不写问候和客套话。')
     prompt = evidence.scrub(data, person)
     # 单独处理数据值，不读附件、内部处理备注或普通咨询上下文。
     body = j(prompt)
@@ -225,6 +244,8 @@ def fallback(view, order=gateway.DRAFT_LAYOUT):
     approved = [x['body'] for x in view['patient'][:2]]
     if view['conflict']:
         approved = ['相关说明有差异，需要进一步核对。']
+    elif draft_reply.missing_list(view):
+        approved = ['具体材料要求还需医生核对。']
     panels = {'已收到': received, '待补充': '请补充' + '、'.join(missing) + '。' if missing else '',
               '获准说明': '\n'.join(approved),
               '既有安排': '现有随访安排为 ' + plans[0]['due'] + '，' + plans[0]['content'] if plans else ''}
@@ -240,6 +261,9 @@ def fallback(view, order=gateway.DRAFT_LAYOUT):
 
 def check_patient_draft(patient, view):
     require(not UNSAFE.search(patient) and not knowledge.PRIVATE.search(patient), '草稿需要重新核对')
+    require(not re.search(r'请(?:您)?(?:耐心)?(?:等待|等候)|(?:我们|我|医生|一定|尽快|马上|立即|稍后)'
+                          r'.{0,8}(?:会|尽快|马上|立即|稍后|保证).{0,9}(?:答复|回复|回电|联系|通知)', patient),
+            '请由医生核对联系安排')
     require(not re.search(r'仅内部|仅医生|医生专用|内部标记|患者自述|[\[【]当前成员', patient), '请核对患者可见内容')
     plans = view['facts']['个人随访安排']
     unchecked = patient
@@ -309,8 +333,30 @@ def parse(raw, view):
         require(not re.search(r'(请|务必|必须|需要).{0,10}(?:携带|带上|补交|上传|提交)',result['plan']),
                 '后续计划需保留医生核对步骤')
         result['reply'] = text(body,'回复草稿',4000)
+    if draft_reply.missing_list(view):
+        draft_reply.check_missing_list(result['reply'] + '\n' + result['plan'])
     check_patient_draft(result['reply'] + '\n' + result['plan'], view)
     return result
+
+
+def private_request(s, eid, view, cfg):
+    """对照和实际生成共用。回执开头、值与单位由系统还原，只有真实通讯任务改变生成要求。"""
+    compose = (cfg.get('provider')=='local' and cfg.get('deployment_mode')=='private'
+               and view['facts'].get('本次待办') and draft_reply.writing(view['question'])
+               and not view.get('file_format') and not view.get('conflict')
+               and not any(x['kind']=='literature' for x in view['sources']))
+    if compose:
+        prompt, lead = draft_reply.prepare(view,s.member(s.enrollment(eid)['member']))
+        require(sum(len(x['content']) for x in prompt)<=DRAFT.prompt_chars,
+                '输入超出起草上限，请分开核对原文。',413)
+    else:
+        prompt = messages(s, eid, view)
+    limited = view.get('reference_format') or (view['patient'] and any(
+        x['kind']=='literature' for x in view.get('sources', [])))
+    fields = ('summary','reply','plan') if compose or draft_reply.missing_list(view) else ('reply','plan','summary')
+    schema = (dict(summary=dict(type='string'),reference=dict(type='integer'),plan=dict(type='string'))
+              if limited else {k:dict(type='string') for k in fields})
+    return prompt, (lead if compose else None), model.structured(cfg,'draft',schema)
 
 
 @timed(DRAFT)
@@ -322,8 +368,13 @@ def generate(s, eid, view, cfg):
             order, stats = gateway.layout(cfg, drafting=True, facts=view['facts'])
             result = fallback(view, order)
         else:
-            response, stats = model.complete(messages(s, eid, view), lambda _: None, cfg=cfg)
+            prompt, lead, options = private_request(s, eid, view, cfg)
+            response, stats = model.complete(prompt, lambda _: None, cfg=options)
             result = parse(response, view)
+            if lead:
+                draft_reply.verify(result['plan'],view)
+                result['reply'] = text(draft_reply.join(lead,result['reply'],view),'回复草稿',4000)
+                check_patient_draft(result['reply']+'\n'+result['plan'],view)
         return dict(**result, mode=mode, model=cfg['model'], metrics=stats)
     except (TypeError, KeyError, ValueError, Fault) as error:
         reason = '原文待核对' if view.get('file_gaps') else '本次超出输入预算' if (

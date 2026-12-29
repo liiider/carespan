@@ -170,9 +170,13 @@ def ask(doc,eid,q,cfg):
 @budgets.timed(budgets.DRAFT)
 def professional_only(view,cfg):
     records=[knowledge.excerpt(x) for x in view['knowledge'] if x['category'] in knowledge.PROFESSIONAL]
-    messages=[dict(role='system',content=draft_context.SYSTEM+'\n没有个案事实和个人经验时说明缺口，不得推测。'),
-              dict(role='user',content=j({'起草要求':view['question'],'专业依据':records}))]
-    answer,stats=model.complete(messages,lambda _:None,cfg=cfg)
+    role=('协助医生核对随访信息。仅有公共资料，请审查请求需要哪些尚未给出的信息。'
+          '起草要求不能当作病例或事实。无个案或个人依据须说明缺口，不猜测提交、处置、时间及偏好。'
+          '只返回三个字段，reply 为可供医生核对的话，plan 为还需核对的内容，summary 为受限原因。')
+    messages=[dict(role='system',content=role),dict(role='user',content=j(
+              {'本次起草要求':view['question'],'专业依据':records,'业务事实':None,'个人资料':None}))]
+    schema={k:dict(type='string') for k in ('reply','plan','summary')}
+    answer,stats=model.complete(messages,lambda _:None,cfg=model.structured(cfg,'draft',schema))
     return dict(answer=answer,mode='private',refs=records,metrics=stats)
 
 
@@ -185,7 +189,11 @@ def draft(doc,record,q,cfg,arm):
         assert b['facts']==c['facts'] and b['patient']==c['patient']
         assert b['knowledge']==[x for x in c['knowledge'] if x['category'] in knowledge.PROFESSIONAL]
         assert not c['facts']['对应反馈'] and not any(x['category']=='reply' for x in c['knowledge'])
-        assert draft_context.messages(doc,eid,b)[0]==draft_context.messages(doc,eid,c)[0]
+        left,prefix_b,options_b=draft_context.private_request(doc,eid,b,cfg)
+        right,prefix_c,options_c=draft_context.private_request(doc,eid,c,cfg)
+        assert (left[0],prefix_b,options_b)==(right[0],prefix_c,options_c)
+        for field in ('业务事实','患者可读说明'):
+            assert json.loads(left[-1]['content'])[field]==json.loads(right[-1]['content'])[field]
         common=draft_context.digest([b['facts'],b['knowledge'],b['patient']])
     if arm=='A':
         return professional_only(b,cfg)
