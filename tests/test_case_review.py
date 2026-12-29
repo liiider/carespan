@@ -7,6 +7,7 @@ from unittest.mock import patch
 from catalog import j
 from core import Scope, day
 import evidence
+import case_review
 import care
 import gateway
 from m5_baseline import setup, upload
@@ -83,6 +84,11 @@ class CaseRead(unittest.TestCase):
             for field in ('患者待提交数','医生待处理数'):
                 self.assertIn(f'{field} {facts[field]} 项',text)
             self.assertIn(day(3) if eid==1 else day(7),text)
+
+    def test_pending_response_in_workload_is_not_a_published_reply(self):
+        for question in ('待交、待反馈和待跟进各有多少？','请汇总逾期任务、待办和安排',
+                         '工作台要处理哪些待办和回复？','核对未办结和待回复的任务'):
+            self.assertEqual(case_review.topics(question),[])
 
     def test_case_question_does_not_suppress_named_or_general_material(self):
         for q,eid in [('《晨间整理流程》里让医生怎么核对监测变化',2),
