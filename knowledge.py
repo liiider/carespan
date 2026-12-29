@@ -34,6 +34,11 @@ PRIVATE = re.compile(r'(?:1[3-9](?:[\s-]*\d){9}|\d{17}[\dXx]|[\w.+-]+@[\w.-]+\.\
                      r'\.(?:pdf|png|jpg|jpeg|heic)(?:\W|$)|/(?:t|invite)/[\w-]+)', re.I)
 
 
+CREDENTIAL = re.compile(r'(?:\bsk-[\w-]{12,}|(?:api[_-]?key|secret[_-]?key|password|access[_-]?token|'
+                        r'私钥|登录密码|接口密钥|授权令牌)\s*["\x27]?\s*[:=]\s*\S+|'
+                        r'\bBearer\s+[\w./+-]{6,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)',re.I)
+
+
 def actor(c):
     return scalar(c, "SELECT value FROM meta WHERE key='doctor_name'") or DOCTOR_DEFAULTS['doctor_name']
 
@@ -52,6 +57,7 @@ def guard_general(c, *fields, identifiers=None):
     value = unicodedata.normalize('NFKC', '\n'.join(fields))
     message = '仍含可能识别个案的信息，请去除姓名、号码、原件名和个人链接后再保存'
     require(not PRIVATE.search(value), message)
+    require(not CREDENTIAL.search(value), '内容可能含登录或接口凭证，请移除后再操作。')
     compact = normalized(value)
     known = patient_identifiers(c) if identifiers is None else identifiers
     require(not any(token in compact for token in known), message)

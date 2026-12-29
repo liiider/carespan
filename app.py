@@ -30,6 +30,7 @@ import extraction
 import reuse
 import memory
 import proposals
+import portfolio
 import consulting
 import followup
 import inbox
@@ -123,6 +124,7 @@ WRITE = {
     'reuse-save': reuse.save,
     'memory-save': memory.save,
     'proposal-review': proposals.review,
+    'file-import': portfolio.receive,
     'compare-review': comparison.review,
     'draft-apply': drafts.apply,
     'candidate-review': extraction.review,

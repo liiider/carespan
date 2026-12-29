@@ -11,16 +11,23 @@ def signature(source):
     return hashlib.sha256(json.dumps(source, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def identity(kind, source):
+    # 来源换版后再次导入同一文件，不能把已经处理的修改当成陌生笔记。
+    if kind=='外部修订':
+        return signature([source['marker'],source['content']])
+    return signature(source)
+
+
 def lookup(s, kind, source):
     return one(s.db, 'SELECT * FROM knowledge_proposal WHERE owner=? AND kind=? AND signature=?',
-               s.owner,kind,signature(source))
+               s.owner,kind,identity(kind,source))
 
 
 def stage(s, kind, source, fields):
     now = stamp()
     pid = s.db.execute("""INSERT INTO knowledge_proposal(owner,kind,signature,source,fields,state,actor,created,updated)
                        VALUES(?,?,?,?,?,'待审核',?,?,?)""",
-                      (s.owner,kind,signature(source),j(source),j(fields),knowledge.actor(s.db),now,now)).lastrowid
+                      (s.owner,kind,identity(kind,source),j(source),j(fields),knowledge.actor(s.db),now,now)).lastrowid
     return dict(id=pid, state='待审核',revision=1)
 
 
@@ -57,6 +64,9 @@ def pending(s, d):
                 require(original and not original['discarded'] and original['version']==source['version'])
             except Fault:
                 info['blocked'] = '入组已结束或草稿已变更，不能再启用。'
+        elif p['kind'] == '外部修订':
+            import portfolio
+            portfolio.details(p, info)
         info['fields'] = {} if info.get('blocked') else json.loads(p['fields'])
         items.append(info)
     return dict(items=items)
@@ -71,6 +81,9 @@ def review(s, d):
         if action == 'reject':
             return finish(s, row)
         require(d.get('reviewed') is True, '请确认已核对通用内容并去除个案信息')
+        if row['kind']=='外部修订':
+            import portfolio
+            return portfolio.adopt(s,row,d.get('fields'))
         require(row['kind']=='改稿')
         import memory
         return memory.adopt(s, row, d.get('fields'))

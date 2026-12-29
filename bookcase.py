@@ -1,15 +1,9 @@
 """知识库首页。查阅只接收问题和可选的当前文件标识。永远不带患者上下文。"""
-from io import BytesIO
-import json
-from pathlib import Path
-import re
 import time
-import zipfile
 
 from budgets import READ, timed
 from catalog import j, rows
 from core import DOCTOR, Fault, require, text
-import files
 import grounding
 import reader
 
@@ -57,54 +51,6 @@ def history(s, d):
                          ORDER BY ch.id DESC LIMIT 300""", DOCTOR)
 
 
-def plain_title(value):
-    return re.sub(r'[\[\]\n\r<>`\\!]', ' ', value)
-
-
 def export(s, d):
-    s.medical()
-    require(set(d) <= {'originals', 'confirmed'}, '不支持的导出范围。')
-    originals = d.get('originals') == '1'
-    require(not originals or d.get('confirmed') == '1', '请确认允许导出原件。')
-    stream = BytesIO()
-    index = ['# 我的知识库', '', '[个人偏好](PROFILE.md) · [更新记录](CHANGELOG.md)', '', '## 当前文件', '']
-    manifest = {'format': 1, 'files': []}
-    with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_DEFLATED) as z:
-        size = 0
-        for b in reader.authorized(s.db):
-            ref, ver = b['ref'], b['version']
-            require(re.fullmatch(r'[A-Za-z0-9_-]{1,60}', ref), '请核对文件编号。')
-            v = files.version_info(s.db, ref, ver)
-            name = f'{ref}-v{ver}'
-            path = 'sources/' + name + '.md'
-            title = plain_title(v['title'])
-            entry = {k:v[k] for k in ('ref', 'version', 'title', 'sha256', 'state', 'engine')}
-            entry.update(path=path, missing=json.loads(v['missing']))
-            index.append(f"- [{title} · v{ver}]({path})　{v['state']}")
-            body = [f'# {title}', '', f"文件 {ref} · v{ver} · {v['state']}", '', v['error']]
-            for p in files.version_pages(s.db, ref, ver):
-                body += ['', '## 页区 ' + str(p['page']), '', p['body']]
-            if originals and b['filename']:
-                ext = Path(b['filename']).suffix.lower()
-                require(ext in files.TYPES, '请核对原件格式。')
-                size += v['size']
-                require(size <= 128 << 20, '原件总量过大，请先导出 Markdown。')
-                _, raw = files.original(s.db, v)
-                entry['original'] = 'originals/' + name + ext
-                if isinstance(raw, Path):
-                    z.write(raw, entry['original'])
-                else:
-                    z.writestr(entry['original'], raw)
-                body[3] += f" · [原件](../{entry['original']})"
-            value = '\n'.join(body).encode()
-            size += len(value)
-            require(size <= 192 << 20, '知识库超过本机单次导出容量。')
-            entry['markdown_sha256'] = files.sha(value)
-            z.writestr(path, value)
-            manifest['files'].append(entry)
-        z.writestr('PROFILE.md', '# 个人偏好\n')
-        z.writestr('CHANGELOG.md', '# 更新记录\n\n' + '\n'.join(
-            f"- {x['created']}　{x['ref']} v{x['version']} · {x['action']}" for x in history(s, {})))
-        z.writestr('INDEX.md', '\n'.join(index)+'\n')
-        z.writestr('sources.json', json.dumps(manifest, ensure_ascii=False, indent=2))
-    return stream.getvalue()
+    import notebook
+    return notebook.export(s, d)
