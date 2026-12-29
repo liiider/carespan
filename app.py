@@ -28,6 +28,8 @@ import comparison
 import drafts
 import extraction
 import reuse
+import memory
+import proposals
 import consulting
 import followup
 import inbox
@@ -86,6 +88,7 @@ READ = {
     'asset': library.detail,
     'file-history': bookcase.history,
     'wiki': wiki.board,
+    'proposals': proposals.pending,
     'wiki-history': wiki.history,
     'knowledge': knowledge.listing,
     'knowledge-detail': knowledge.detail,
@@ -118,6 +121,8 @@ WRITE = {
     'draft-discard': drafts.discard,
     'reuse-preview': reuse.preview,
     'reuse-save': reuse.save,
+    'memory-save': memory.save,
+    'proposal-review': proposals.review,
     'compare-review': comparison.review,
     'draft-apply': drafts.apply,
     'candidate-review': extraction.review,
@@ -361,6 +366,9 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'file-query':
                 require(post, '请提交问题', 405)
                 return self.send_json(bookcase.ask(s, data, self.server.provider))
+            if name == 'memory-suggest':
+                require(post, '请提交改稿', 405)
+                return self.send_json(memory.suggest(s, data, self.server.provider))
             if name == 'wiki-suggest':
                 s.medical()
                 require(post, '请提交待核对的资料', 405)
