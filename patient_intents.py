@@ -57,6 +57,11 @@ def boundary(left, separator, right):
     # 标题里的标点、作答前提和限定词不能被分离。明确提问即使无法分类也要保留为独立项。
     if left.rfind('《') > left.rfind('》'):
         return False
+    # 问号后的补充也可能只是背景，例如“我已经交过了”。不能因此列出其他事项的回执。
+    if (classify(left) in HINTS and not DIRECT_ASK.search(right)
+            and re.search('已经|早就|之前|上次|交过了|传过了|提交过|还没交|尚未交|没有交', right)
+            and not records.RECEIPT.search(right) and not NEXT.search(right)):
+        return False
     if re.search('[?？；;\n]|此外|另外|还想问|再请问|顺便问|再问一下', separator):
         return True
     if left.endswith(('如果', '假如', '假设', '比如')) or re.search('^(?:若|如果|假如|假设)', left) and not DIRECT_ASK.search(left):

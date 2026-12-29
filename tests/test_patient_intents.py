@@ -148,6 +148,9 @@ class PatientIntents(unittest.TestCase):
         self.assertNotIn('回执 4', self.ask('回执 1', history=[''.join(TRIPLE)])['answer'])
 
     def test_shared_exception_scope_and_ambiguous_references(self):
+        for background in ['这份我已经交过了。', '原件早就传过了。', '我之前已经交了。']:
+            self.assertEqual(self.ask('准备材料要带哪些？' + background)['answer'], MATERIAL)
+        self.assertEqual(len(self.ask('复查要带什么？报告交了没？')['parts']), 2)
         for q, history in [('外院报告收到了吗？还需要重复上传吗？', []),
                            ('那我需要重复上传吗？', ['别的医院的报告收到了吗？']),
                            ('字迹不清的原件收到没，复查要准备什么？', [])]:
