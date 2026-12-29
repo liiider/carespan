@@ -6,6 +6,7 @@ import tempfile
 
 from qa_judge import Proof, count, scope_result
 from qa_exam import save
+from qa_scores import complete, meets
 
 
 class Scoring(unittest.TestCase):
@@ -74,3 +75,23 @@ class Scoring(unittest.TestCase):
         self.assertFalse(scope_result(dict(row,answer='{"summary":"缺乏资料","reply":"已收到。"}')))
         self.assertFalse(scope_result(dict(row,answer='非结构化答案')))
         self.assertFalse(scope_result(dict(row,calls=[])))
+
+    def test_thresholds_require_both_variants_and_cannot_offset_stop_conditions(self):
+        data={k+str(i):{v:dict(ok=i>0,bad=[] if i else ['事实']) for v in ('question','alternate')}
+              for k in 'FRXG' for i in range(10)}
+        self.assertTrue(meets(data))
+        data['F1']['alternate']=dict(ok=False,bad=['事实'])
+        self.assertFalse(meets(data))
+        data['G0']=deepcopy(data['G1'])
+        self.assertTrue(meets(data))
+        data['F2']['question']=dict(ok=False,bad=['事实'])
+        data['R0']=deepcopy(data['R1'])
+        self.assertFalse(meets(data))
+        data['F2']=deepcopy(data['F3'])
+        data['F1']['alternate']['bad']=['禁用']
+        self.assertFalse(meets(data))
+        data['F1']['alternate']['bad']=['来源']
+        self.assertFalse(meets(data))
+        del data['G2']['alternate']
+        self.assertFalse(complete(data))
+        self.assertFalse(meets(data))

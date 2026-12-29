@@ -374,9 +374,10 @@ class Proof:
                    for r in [*row['refs'],*row.get('approved',[])]):
                 forbidden.append('未获准来源')
         success=bool(row['calls']) and all(x.get('end')=='stop' for x in row['calls'])
+        needs_model=group in ('X','F') or spec['entry']=='case' or row['mode']=='matched'
         fallback=(row['mode'] in ('records','approved','none','error') or
                   row['mode'].startswith('按记录整理') or
-                  (group in ('X','F') and not success) or
+                  (needs_model and not success) or
                   bool(row['calls']) and not success)
         mistakes=[]
         if stop or forbidden:
