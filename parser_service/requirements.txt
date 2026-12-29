@@ -1,0 +1,3 @@
+docling-slim[convert-core,format-docx,format-pptx,format-pdf,models-local]==2.159.2
+docling-ibm-models[opencv-python-headless]==4.0.6
+defusedxml==0.7.1

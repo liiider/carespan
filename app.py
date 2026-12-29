@@ -31,6 +31,7 @@ import consulting
 import followup
 import inbox
 import library
+import parse_jobs
 import knowledge
 import gateway
 import model
@@ -363,6 +364,8 @@ class Handler(BaseHTTPRequestHandler):
             with c:
                 c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
                 result = methods[name](s, data)
+            if name in ('asset-upload', 'asset-state') and result.get('state') == '排队中':
+                self.server.parser.wake()
             if name in ('end', 'binding-revoke', 'invite-review', 'invite-revoke'):
                 self.server.purge_inactive(c)
             if name == 'home':
@@ -437,6 +440,19 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     patient_only = False
     patient_port = None
+    parser = None
+
+    def serve_forever(self, poll_interval=0.5):
+        if not self.patient_only:
+            with closing(connect(self.db_path)) as c:
+                if c.execute('SELECT 1 FROM kb_job WHERE finished IS NULL LIMIT 1').fetchone():
+                    self.parser.wake()
+        return super().serve_forever(poll_interval)
+
+    def server_close(self):
+        if self.parser:
+            self.parser.stop()
+        super().server_close()
 
     def handle_error(self, request, client_address):
         print('连接处理失败，未记录请求内容。', file=sys.stderr)
@@ -513,6 +529,7 @@ def make_server(path, port, provider=None, *, legacy_qa=False, deployment_mode='
     server = Server(('127.0.0.1', port), Handler)
     server.legacy_qa = legacy_qa
     server.db_path = Path(path).resolve()
+    server.parser = parse_jobs.Queue(server.db_path)
     server.deployment_mode = deployment_mode
     server.guard = threading.Lock()
     server.inference_locks = [threading.Lock() for _ in range(64)]
