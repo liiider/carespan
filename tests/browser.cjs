@@ -273,7 +273,7 @@ async function assistant(d, p) {
   await talk(d, '请查找隐睾诊疗专家共识的来源', 'doctor', 'D-引用')
   await d.locator('.sources summary').last().click()
   const citation = d.locator('a.citation').first()
-  assert.match(await citation.getAttribute('href'), /^#knowledge\/literature\/L04\/\d+$/)
+  assert.match(await citation.getAttribute('href'), /^#knowledge\/literature\/L04\/\d+-v1(?:-s\d+)?$/)
   await snap(d, '通用助手文献引用')
   await citation.click()
   await d.locator('.document-text').waitFor()

@@ -3,8 +3,9 @@ import {
   go, icon, later, modal, post, state, toast, url, values,
 } from './ui.js'
 
-export const filePath = (ref, page, version, section) =>
-  'knowledge/literature/' + ref + '/' + (page || 1) + (version ? '-v' + version : '') + (section ? '-s' + section : '')
+import { filePath } from './file-links.js'
+export { filePath }
+
 export const address = (part) => {
   if (!part) return {}
   const [, page, version, section] = /^(\d+)(?:-v(\d+))?(?:-s(\d+))?$/.exec(part) || []

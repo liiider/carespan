@@ -1,6 +1,7 @@
 import {
   $, actions, area, badge, button, esc, field, get, icon, later, options, post, state, toast, url,
 } from './ui.js'
+import { filePath, fileLabel, readingInfo } from './file-links.js'
 import { bindReuse } from './reuse.js'
 import { bindComparison } from './comparison.js'
 
@@ -12,11 +13,17 @@ const oneLine = s => esc(s || '暂无')
 
 function sourceList(data, label = '') {
   const items = data.sources || []
-  const actual = items.filter(x => x.kind !== 'personal')
+  const actual = items.filter(x => x.kind !== 'personal' && x.kind !== 'literature')
+  const files = items.filter(x => x.kind === 'literature')
   const refs = data.knowledge || []
   const notes = data.skipped || []
-  return `<details class="assist-sources"><summary>${label ? label + ' · ' + actual.length : '核对个案来源 · ' + actual.length + '　专业依据 · ' + refs.length}</summary>
+  return `<details class="assist-sources"><summary>${label ? label + ' · ' + actual.length : '核对个案来源 · ' + actual.length + '　专业依据 · ' + refs.length}${files.length ? '　原文参考 · ' + files.length : ''}</summary>
     <template><div class="source-grid">
+    ${readingInfo(data)}
+    ${(data.file_gaps || []).map(gap => `<p class="needs-check">${esc(gap)}</p>`).join('')}
+    ${files.map(x => `<details class="assist-original"><summary>${esc(fileLabel(x))}</summary>
+      <p class="prose">${esc(x.body)}</p>
+      <a href="#${esc(filePath(x.ref,x.place,x.version,x.section))}" target="_blank" rel="noopener">核对这版原文 ↗</a></details>`).join('')}
     ${actual.map(x => `<details><summary>${esc(x.title)}${x.created ? ' · ' + fmt(x.created) : ''}</summary>
       <p class="prose">${oneLine(x.body)}</p>
       ${x.basis ? `<small>依据　${esc(x.basis)}</small>` : ''}
@@ -24,7 +31,7 @@ function sourceList(data, label = '') {
     ${refs.map(x => `<details class="assist-ref"><summary>${esc(x.title)} · v${x.version}${x.conflict ? ' · 有冲突' : ''}</summary>
       <p class="prose">${esc(x.body)}</p><small>${esc([x.source, x.applies, x.exceptions, x.limits].join(' · '))}</small>
       <a href="#knowledge/personal/${x.ref}/${x.version}" target="_blank" rel="noopener">核对该版本 ↗</a></details>`).join('')}
-    ${!refs.length && !label ? '<p class="muted">暂无匹配的专业依据</p>' : ''}
+    ${!refs.length && !files.length && !label ? '<p class="muted">暂无匹配的专业依据</p>' : ''}
     ${notes.map(x => `<small>未用「${esc(x.title)}」 · ${esc(x.reason)}</small>`).join('')}
     </div></template></details>`
 }

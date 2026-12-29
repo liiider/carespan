@@ -617,3 +617,16 @@
     padding: 4px;
   }
 }
+
+.read-log {
+  flex: none;
+  font-size: 13px;
+  color: var(--muted);
+  max-width: 100%;
+  align-self: flex-start;
+}
+.read-log summary { padding-block: 5px; }
+.read-log .tool-card { margin-block: 6px; }
+.reading-info { display: block; color: var(--muted); padding-block: 4px; line-height: 1.65; }
+.citation, .assist-original { overflow-wrap: anywhere; }
+.citation:focus-visible, .citation:hover { text-decoration: underline; }

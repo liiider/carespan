@@ -16,6 +16,8 @@ import {
   later,
   modelLabel,
 } from './ui.js'
+import { filePath, fileLabel, readingInfo } from './file-links.js'
+
 const questions = ['我下次复诊是什么时候？', '我最近一次血压/血糖是多少？', '我现在的随访任务有哪些？']
 let active = null,
   underlying = null
@@ -35,13 +37,19 @@ function promptEmpty(a) {
   return `<section class="assistant-empty"><div class="ai-emblem">${icon('assistant', 30)}</div><h2>${a.eid ? '个案助手' : '医生助手'}</h2>
  <div class="ai-prompts">${[...(a.eid ? ['回顾近期病程、上次以来的变化和随访安排'] : []), sample, a.eid ? '核对最近一次问卷的题目和选择' : '有哪些管理方案？', a.eid ? '请派发一份单题体验问卷' : '知识空间有哪些患教文章？'].map((q) => button('quick-ai', q, 'prompt', `data-q="${esc(q)}"`)).join('')}</div></section>`
 }
+const toolLabels = {
+  search_knowledge_base: '搜索资料', get_knowledge_doc: '核对当前版本', outline: '查看目录',
+  grep: '查找相关章节', read: '阅读原文', read_related: '核对关联内容', get_program_guideline: '核对方案',
+  get_patient_profile: '核对个案', get_record_entry: '核对档案', get_patient_journey: '核对随访安排',
+  search_health_articles: '查询患教文章',
+}
 function toolCard(call) {
   const pending = call.duration_ms == null
   const state = pending ? '执行中…' : (call.error ? '失败' : '完成') + ' · ' + call.duration_ms + 'ms'
   const panel = (title, value) =>
     '<details><summary>' + title + '</summary><pre>' + esc(JSON.stringify(value, null, 2)) + '</pre></details>'
   return `<div class="tool-card${call.error ? ' is-error' : ''}">
-  <div class="tool-head"><span class="tool-name">${esc(call.name)}</span>
+  <div class="tool-head"><span class="tool-name">${esc(toolLabels[call.name] || call.name)}</span>
   <span class="tool-state${call.error ? ' err' : pending ? '' : ' ok'}">${esc(state)}</span></div>
   ${panel('参数', call.args || {})}${pending ? '' : panel('结果', call.result || '本次查询未完成')}</div>`
 }
@@ -55,11 +63,15 @@ function msgHtml(a, m) {
     .join('')
   const sources = (context.sources || [])
     .map((x) => {
+      if (x.kind === 'literature') {
+        const href = filePath(x.ref, x.place, x.version, x.section)
+        return `<a class="citation" href="#${esc(href)}">${icon('book', 13)}${esc(fileLabel(x))}</a>`
+      }
       const link =
         x.kind === 'stage'
           ? 'program/' + x.ref + '/full/' + x.version + '-' + x.place
-          : 'knowledge/' + x.kind + '/' + x.ref + (x.kind === 'literature' ? '/' + x.place : x.kind === 'personal' ? '/' + x.version : '')
-      return `<a class="citation" href="#${esc(link)}">${icon('book', 13)}${esc(x.title)}${x.kind === 'literature' ? ' · 页区 ' + esc(x.place) : ' · v' + esc(x.version)}</a>`
+          : 'knowledge/' + x.kind + '/' + x.ref + (x.kind === 'personal' ? '/' + x.version : '')
+      return `<a class="citation" href="#${esc(link)}">${icon('book', 13)}${esc(x.title)} · v${esc(x.version)}</a>`
     })
     .join('')
   const confirm =
@@ -81,7 +93,9 @@ function msgHtml(a, m) {
     Number.isSafeInteger(context.task) && context.task > 0
     ? `<div class="draft-row">${button('case-task', a.writable ? '查看任务与转发' : '查看任务', 'btn small',
       `data-id="${context.task}" data-eid="${a.eid}"`)}</div>` : ''
-  const tools = a.doctor && !m.live ? (context.tools || []).map(toolCard).join('') : ''
+  const steps = a.doctor && context.tools || []
+  const tools = steps.length
+    ? `<details class="read-log"><summary>查看核对过程（${steps.length} 次查询）</summary>${readingInfo(context)}${steps.map(toolCard).join('')}</details>` : ''
   return `${tools}<div class="ai-msg ai-${m.who}">${docs}${body}${confirm}${task}${pointers}${sources ? `<details class="sources"><summary>参考资料（${context.sources.length}）</summary>${sources}</details>` : ''}</div>`
 }
 function scroll(a) {
@@ -283,7 +297,8 @@ async function send(a, override, confirm) {
       showTool,
     )
     if (!belongs(a)) return
-    reply.outerHTML = msgHtml(a, { who: 'assistant', content: answer, context: meta, live: rendered.size > 0 })
+    rendered.forEach(item => item.remove())
+    reply.outerHTML = msgHtml(a, { who: 'assistant', content: answer, context: meta })
     status(a, '回复已完成')
     scroll(a)
     if (a.doctor) {
