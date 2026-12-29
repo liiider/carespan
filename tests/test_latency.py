@@ -15,9 +15,32 @@ from catalog import connect, scalar,j
 import app
 import qa_latency as latency
 import model
+import qa_perf_report as perf
 
 
 class Latency(unittest.TestCase):
+    def test_recompute_every_row_and_separate_warmup(self):
+        options=dict(warmup=True,count=21,lanes=3,tasks=list(perf.NAMES),seconds={'consult':15,'read':90,'draft':75})
+        condition=dict(options=options,slots=3,context=12288)
+        batch=[dict(id=f'{task}-{i}-{k}',task=task,lanes=3,size='test',started=10000+i*3000+k*100,
+                    elapsed=2800 if i<0 else 700,success=True,issue='',painted=True,simultaneous=k+1,
+                    index=i,lane=k,mode=mode,status=200,
+                    events=[dict(first_ms=200,total_ms=600,prompt_tokens=80,completion_tokens=9,end='stop')])
+               for task,mode in perf.MODES.items() for i in range(-1,7) for k in range(3)]
+        expected=[latency.summarize([r for r in batch if r['task']==key and r['index']>=0]) for key in perf.NAMES]
+        actual=perf.validate(condition,batch,expected,'test',3)
+        self.assertTrue(all(g['meets'] for g in actual))
+        self.assertEqual(perf.pair(actual[2],'elapsed',1000),'0.700 / 0.700')
+        for change in (dict(lane=2),dict(started=500),dict(events=[]),dict(mode='records'),
+                       dict(elapsed=420),dict(painted=False),dict(status=503)):
+            bad=batch[:4]+[dict(batch[4],**change)]+batch[5:]
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                perf.validate(condition,bad,expected,'test',3)
+        with self.assertRaises(ValueError):
+            perf.validate(condition,batch[:-1],expected,'test',3)
+        with self.assertRaises(ValueError):
+            perf.validate(condition,batch,[], 'test',3)
+
     def test_nearest_rank_keeps_all_failures_and_checks_concurrency(self):
         def attempt(i,success=True):
             return dict(id=str(i),task='draft',lanes=3,size='test',started=1000+i*100,elapsed=i*10,
