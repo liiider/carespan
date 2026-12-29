@@ -17,12 +17,12 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
-          'files': 'blank', 'wiki':'blank', 'formats': 'blank'}
+          'files': 'blank', 'wiki':'blank', 'portfolio':'blank', 'formats': 'blank'}
 
 
 def mock_answer(messages, write, cfg):
@@ -138,7 +138,7 @@ def run(name, output, *, local=None):
                 with app.patient_site(server, 0 if name in ('site', 'demo', 'reader', 'intents') else None) as site:
                     env['TEST_PATIENT_PORT'] = str(site.server_port) if site else ''
                     subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
-                if name in ('files', 'formats','wiki'):
+                if name in ('files', 'formats','wiki','portfolio'):
                     from catalog import connect, scalar
                     from contextlib import closing
                     with closing(connect(path)) as c:

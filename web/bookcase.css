@@ -100,7 +100,7 @@
 .wiki-nav a[aria-current] { color:var(--dark); background:var(--brand-tint); }
 .wiki-nav small { display:block; font-weight:400; margin-top:4px; }
 .wiki-links { font-size:13px; }
-#review-inbox:not(:empty) { margin-bottom:24px; }
+#review-inbox time { white-space:nowrap; }
 #wiki-search { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
 .wiki-row { padding:18px 20px; overflow-wrap:anywhere; }
 .wiki-name { font-weight:650; color:var(--ink); }
@@ -166,3 +166,11 @@ a.wiki-name:hover { text-decoration:underline; }
 
 .wiki-fields textarea { field-sizing:content; min-height:46px; max-height:14em; line-height:1.5; }
 .wiki-fields textarea[name="body"] { min-height:70px; }
+
+.wiki-compare.imports { margin-block:0; overflow-wrap:anywhere; }
+.wiki-compare.imports blockquote { max-height:36vh; overflow:auto; scrollbar-gutter:stable; }
+#book-import input { max-width:100%; }
+@media (max-width:420px) {
+  .book-head .actions { flex:1 1 100%; }
+  .book-head .actions button { padding-inline:8px; }
+}

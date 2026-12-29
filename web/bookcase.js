@@ -71,6 +71,7 @@ forms['book-ask'] = async (f) => {
 export function overview(count) {
   return `<header class="book-head"><h1>我的知识库</h1><div class="actions">
     ${button('book-export',icon('download',16)+'导出')}
+    ${button('book-import','导入修订')}
     ${button('book-note',icon('plus',16)+'写笔记')}
     ${button('new-asset',icon('upload',16)+'上传文档','btn primary')}</div></header>
     ${askBox()}
@@ -157,14 +158,38 @@ async function upload(pending, f, resolve = {}, batch = pending.length > 1) {
 }
 actions['book-export'] = () => {
   modal('导出我的知识库', `<div class="stack">
-    <p class="prose">导出当前文件的 Markdown、索引、偏好和更新记录。停用文件、患者档案、聊天和登录配置均不在内。</p>
-    <label class="check-line"><input id="with-originals" type="checkbox">我有权带走这些文件，同时导出原件</label>
-    <p class="muted">请保管好导出目录，只在可信环境打开。完整恢复还需工作库备份。</p>
+    <p class="prose">导出可查阅的资料、主题、个人知识、偏好、说明副本、来源清单与更新记录。不会导出患者档案、聊天和登录配置。</p>
+    <label class="check-line"><input id="with-originals" type="checkbox">已核实文件不含个案及隐私，允许同时带走可查阅原件</label>
+    <p class="muted">疑似个案、含凭证或待复核的内容会跳过。请打开 INDEX.md 核对。完整恢复还需工作库备份。</p>
     <footer class="dialog-footer">${button('close','取消')}<a download class="btn primary" href="${url('file-export')}">下载知识库</a></footer></div>`)
   $('#with-originals').onchange = e => {
     $('dialog a[download]').href = url('file-export',e.target.checked ? {originals:1,confirmed:1} : {})
   }
 }
+
+actions['book-import'] = () => {
+  modal('导入外部修订',`<form id="book-import" class="stack">
+    <p class="prose">选择改好的 Markdown 或导出目录的 ZIP。编辑时请在正文标记内修改，保留标记以便核对版本。</p>
+    <label class="field"><span>修订文件 · 最多 20 MB</span>
+      <input type="file" name="file" required accept=".md,.zip"></label>
+    <p class="muted">只读取 Markdown，忽略原件、索引、更新记录和文件中的权限声明。未识别的笔记会作为新稿。</p>
+    <p class="book-gap">请先去除个案与凭证。导入只放入待审核，不会替换原文或批准患者说明。</p>
+    ${foot('导入待审核')}</form>`)
+  $('#book-import [name=file]').onchange = () => { $('#book-import').request = null }
+}
+forms['book-import'] = async f => {
+  const file = f.elements.file.files[0]
+  if (!file) return
+  const input = await fileData(file)
+  if (!f.isConnected || f.elements.file.files[0]!==file) return
+  const data = await post('file-import',{...input,confirmed:true,request_id:f.request ||= crypto.randomUUID()})
+  if (!f.isConnected) return
+  modal('修订已核对',`<div class="stack">
+    <p class="prose">新增 ${data.added} 项待审核，${data.unchanged} 项与原文一致，${data.duplicate} 项已处理或已暂存。${data.skipped?'另有 '+data.skipped+' 项正文为空，未导入。':''}</p>
+    <p class="muted">现有版本与患者权限保持原样。</p>
+    <footer class="dialog-footer">${button('close','关闭')}${button('review-changes','查看待审核','btn primary')}</footer></div>`)
+}
+actions['review-changes'] = () => { close(); return go('knowledge/review') }
 
 export async function changes(current, frame, nav) {
   const [log, review] = await Promise.all([get('file-history'),get('wiki-history')])

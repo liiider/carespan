@@ -53,16 +53,16 @@ function body(data, params, review) {
   return `<header class="book-head"><h1>${esc(name)}</h1><div class="actions">
     ${selected ? button('wiki-rename','修改主题名','btn small',`data-id="${selected.id}"`) : goBack}
     <a class="link" href="#knowledge/history">更新记录 ↗</a></div></header>
-    <div id="review-inbox">${data.proposals?.map(inboxRow).join('')||''}</div>
     <div class="wiki-layout ${review?'review':''}">${review?'':topics(data.topics,selected?.id)}
       <div class="stack wiki-main">${related}
         <form id="wiki-search"><input type="search" name="q" aria-label="搜索主题与原文" maxlength="160"
            placeholder="搜索主题与原文" value="${esc(params.q)}">
           <select name="state" aria-label="筛选建议">${options(filter,params.state)}</select>
           <button class="btn">查找</button></form>
-        <p class="muted">${data.count} 条原文 · 采纳后仅本人使用。患者说明须另行批准。</p>
+        <p class="muted">${data.proposals?.length ? data.proposals.length+' 项建议 · ' : ''}${data.count} 条原文 · 采纳后仅本人使用。患者说明须另行批准。</p>
+        ${data.proposals?.length?`<div id="review-inbox">${data.proposals.map(inboxRow).join('')}</div>`:''}
         ${data.warnings.map(x=>`<p class="book-gap">${esc(x.title)}　${esc(x.warning)}</p>`).join('')}
-        ${lines||empty(params.q?'没有匹配的原文':review?data.proposals?.length?'没有待核对的文件':'没有待核对的资料':'暂无主题，上传笔记或文献后会按原文整理')}
+        ${lines||(data.proposals?.length?'':empty(params.q?'没有匹配的原文':review?'没有待核对的资料':'暂无主题，上传笔记或文献后会按原文整理'))}
         ${paging}</div>
     </div>`
 }
@@ -78,7 +78,9 @@ export async function wikiView(type, id, current, frame, nav) {
     Object.assign(params, changes)
     const [data, queue] = await Promise.all([get('wiki',params),
       review && !params.ref ? get('proposals') : null])
-    data.proposals = queue?.items
+    const query = params.q.toLowerCase()
+    data.proposals = queue?.items.filter(x=>['全部','待审核'].includes(params.state) &&
+      (!query || [x.label,x.fields.title,x.fields.body,x.previous].join(' ').toLowerCase().includes(query)))
     if (!current() || token!==run) return
     if (!data.changes.length && data.offset && data.offset>=data.count) return reload({offset:0})
     book=data
@@ -138,22 +140,32 @@ for (const action of ['reject','disable']) actions['wiki-'+action] = b => {
     },disable?'确认停用':'确认拒绝')
 }
 
+function comparison(row) {
+  const show = (name,title,body) => `<section><strong>${name}</strong>　${esc(title)}
+    <blockquote>${esc(body)}</blockquote></section>`
+  return `<div class="wiki-compare imports">${row.previous ? show('工作库',row.previous_title,row.previous) : ''}
+     ${show('导入稿',row.fields.title,row.fields.body)}</div>`
+}
 function inboxRow(x) {
   const id = `data-id="${x.id}"`
   return `<article class="wiki-row card stack" data-proposal="${x.id}">
     <header class="row">${badge(x.kind)}<h3>${esc(x.fields.title || '待清理的建议')}</h3></header>
-    <p class="prose">${esc(x.blocked || x.fields.body)}</p>
-    <footer class="row"><small>${esc(x.label)} · ${esc(x.created.slice(0,10))}</small>
+    ${x.kind==='外部修订'?comparison(x):`<p class="prose">${esc(x.blocked || x.fields.body)}</p>`}
+    <footer class="row"><small>${esc(x.label)} · <time>${esc(x.created.slice(0,10))}</time></small>
       ${button('proposal-reject','拒绝','btn small',id)}
       ${x.blocked?'':button('proposal-open','继续审核','btn small primary',id)}</footer></article>`
 }
 const pending = b => book.proposals.find(x=>x.id===Number(b.dataset.id))
 actions['proposal-open'] = b => {
   const p = pending(b)
-  modal('核对改稿建议',`<form id="proposal-review" class="stack">
-    <p class="muted">依据 ${esc(p.label)} · 仅保存通用做法</p>
-    ${privateFields(p.fields,book,cardKinds(book))}${reviewNote}
-    ${foot('确认仅本人复用')}</form>`,'wide')
+  const other = p.kind==='外部修订'
+  const choices = other ? [[p.fields.kind,book.kinds[p.fields.kind]]] : cardKinds(book)
+  const fields = p.long?field('新文件标题','title',p.fields.title,'required maxlength="200"'):privateFields(p.fields,book,choices)
+  modal(other?'核对外部修订':'核对改稿建议',`<form id="proposal-review" class="stack">
+    <p class="${p.updating?'book-gap':'muted'}">${esc(p.label)} · ${other?'文件中的授权声明无效':'仅保存通用做法'}</p>
+    ${other?comparison(p):''}
+    ${fields}${reviewNote}
+    ${foot(p.long?'确认另存私有文件':p.updating?'确认修订为仅本人版':'确认仅本人复用')}</form>`,'wide')
   $('#proposal-review').request = payload(p)
 }
 forms['proposal-review'] = async f => {
