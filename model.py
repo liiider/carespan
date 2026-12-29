@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import budgets
 import model_store as store
 from catalog import PRIVATE, j, read
 from core import Fault, require
@@ -195,6 +196,7 @@ def payload(cfg, messages):
 
 @contextmanager
 def connection(cfg, spec, timeout):
+    timeout = budgets.remaining(timeout, spec['messages'])
     headers = {'Content-Type': 'application/json',
                'Accept': 'text/event-stream' if spec['stream'] else 'application/json'}
     provider = cfg.get('provider')
@@ -290,6 +292,7 @@ def complete(messages, on_delta, cfg=None, timeout=80):
     with connection(cfg, spec, timeout) as response:
         require(response.getheader('Content-Type', '').startswith('text/event-stream'), '模型未返回事件流', 502)
         for line in response:
+            budgets.remaining(timeout)
             if not line.startswith(b'data:'):
                 continue
             data = line[5:].strip()

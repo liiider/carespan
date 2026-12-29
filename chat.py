@@ -2,6 +2,8 @@ import json
 import re
 
 import model
+import gateway
+from budgets import READ, timed
 from care import EXPERIENCE, dispatch, save_note, survey_spec
 from catalog import j, one, rows, scalar
 from core import Fault, day, found, hydrate, integer, require, stamp, text
@@ -208,6 +210,10 @@ def recent_history(c, cid):
 def plan_reads(s, eid, question, history, selector):
     if not selector or not s.doctor or capability_only(question) or intent(question):
         return {}
+    if '《' in question and not re.search('回执|个案|患者|病程|任务|安排|进度|问卷|方案|阶段|之前|上次|反馈|已交过',question):
+        from reader import authorized, match_names
+        if any(group for _, group in match_names(authorized(s.db),question)):
+            return {'names':['search_knowledge_base'], 'ms':0, 'source':'指名查阅'}
     permitted = SOURCES if eid else {k: v for k, v in SOURCES.items() if k.startswith('search_') or k == 'get_program_guideline'}
     member = s.member(s.enrollment(eid)['member']) if eid else None
     previous = prior_users(history)[:1] if PREVIOUS.search(question) and not RECEIPT.search(question) else []
@@ -227,6 +233,24 @@ def page_locations(citations, answer):
     return '\n'.join(notes)
 
 
+def incomplete(data, citations, question):
+    lines = ['原文待核对', *data['阅读缺口']]
+    panels = gateway.local_sections({'系统记录':data.get('系统记录',{})},question)
+    for key in ('待处理','个人安排','已知记录'):
+        if panels[key]:
+            lines.append(key+'\n'+'\n'.join(panels[key]))
+    positions = list(dict.fromkeys(x['title']+f" v{x['version']} · 页区 {x['place']}"
+                                   for x in citations if x['kind']=='literature'))
+    if positions:
+        lines.append('可核对位置\n'+'\n'.join(positions[:12]))
+    if any('冲突' in x for x in data['阅读缺口']):
+        for row in data.get('参考摘录',[]):
+            if isinstance(row,dict):
+                lines.append(row['来源']+'\n'+row['正文'])
+    return '\n\n'.join(lines), dict(channel='records', boundary='原文待核对')
+
+
+@timed(READ)
 def respond(s, d, emit, engine=None, selector=None):
     c = s.db
     req = text(d.get('request'), '本次请求编号', 100)
@@ -272,12 +296,19 @@ def respond(s, d, emit, engine=None, selector=None):
                 s.dialogue(cid)
                 messages, citations = prepare(s, eid, question, history, trace=trace, tools=tools)
             # 工具卡实时返回。推理中的文字先留在服务端，避免撤权或中断后仍显示部分过期结论。
-            answer, metrics = (engine or model.complete)(messages, lambda _: None)
+            data = json.loads(messages[-1]['content']).get('当前资料', {})
+            if s.doctor and data.get('阅读缺口'):
+                answer, metrics = incomplete(data, citations, question)
+            else:
+                answer, metrics = (engine or model.complete)(messages, lambda _: None)
             context = {'channel': 'model', 'sources': citations, **metrics}
             if s.doctor:
                 context.update(tools=trace.calls, selection=plan)
+                if trace.reading and (trace.reading.calls or trace.reading.gaps):
+                    context['reading'] = {k:v for k,v in trace.reading.report().items() if k!='calls'}
+                    context['reading']['gaps'] = trace.reading.gaps
+                    context['reading']['prompt_chars'] = sum(len(x['content']) for x in messages)
                 if eid and not s.legacy_qa:
-                    data = json.loads(messages[-1]['content']).get('当前资料', {})
                     context['case_sources'] = case_sources(data.get('系统记录', {}))
                 locations = page_locations(citations, answer)
                 if locations and re.search('出处|来源|页码|第几页|章.*标题|目录', question):

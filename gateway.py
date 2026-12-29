@@ -3,6 +3,7 @@ import json
 import re
 
 import course
+import grounding
 import model
 from catalog import j
 from core import Fault
@@ -146,26 +147,44 @@ def local_sections(data, question=''):
     references = [data['需核对']] if data.get('需核对') else []
     for r in material if isinstance(material, list) else []:
         limits = '\n'.join(key + '　' + r[key] for key in ('适用', '例外', '限制', '引用说明') if r.get(key))
-        references.append(r['来源'] + '\n' + r['正文'][:700] + ('\n' + limits if limits else ''))
+        references.append(r['来源'] + '\n' + r['正文'] + ('\n' + limits if limits else ''))
     if data.get('不适用原因'):
         references.append('未选用部分资料　' + '、'.join(data['不适用原因']))
     return {'待处理': pending, '个人安排': arrangements, '已知记录': records, '专业依据': references}
 
 
 def answer(messages, emit, cfg, *, allow_records=False):
-    if not cloud(cfg):
-        try:
-            return model.complete(messages, emit, cfg=cfg)
-        except Fault as error:
-            if not allow_records or error.status < 500:
-                raise
     prompt = json.loads(messages[-1]['content'])
     data = prompt.get('当前资料', {})
-    panels = local_sections(data, prompt['用户提问'])
+    question = prompt['用户提问']
+    records = data.get('参考摘录')
+    originals = [x for x in records if x.get('类别') == '原文参考'] if isinstance(records,list) else []
+    status = {}
+    if not cloud(cfg):
+        if originals and allow_records:
+            highlights, status, reason = grounding.focus(question, originals, cfg)
+            if highlights:
+                rest = [x for x in records if x.get('类别') != '原文参考']
+                panels = local_sections(dict(data,参考摘录=rest),question)
+                result = ['原文核对', *grounding.excerpts(originals, highlights, question, status.get('coverage'))]
+                for key in LAYOUT:
+                    if panels[key]:
+                        result.append(key + '\n' + '\n'.join(panels[key]))
+                body = '\n\n'.join(result)
+                emit(body)
+                return body, dict(status, boundary='原文核对', focus_count=len(highlights))
+            status = dict(status, reason=reason)
+        else:
+            try:
+                return model.complete(messages, emit, cfg=cfg)
+            except Fault as error:
+                if not allow_records or error.status < 500:
+                    raise
+    panels = local_sections(data, question)
     if not any(panels.values()) and not allow_records:
         raise Fault('未找到能直接核对的资料。云端不接收自由提问，请查看原始记录或联系医生。', 503)
     reason = '模型未启用' if cfg.get('provider') == 'disabled' else '模型暂不可用'
-    order, metrics = LAYOUT, {'boundary': '按记录整理 · ' + reason, 'channel': 'records'}
+    order, metrics = LAYOUT, {**status, 'boundary': '按记录整理 · ' + (status.get('reason') or reason), 'channel': 'records'}
     if cloud(cfg) and cfg.get('provider') != 'disabled' and any(panels.values()):
         try:
             order, metrics = layout(cfg, drafting=False, facts=data.get('系统记录', {}), question=prompt['用户提问'])

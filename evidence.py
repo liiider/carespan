@@ -1,6 +1,8 @@
 import json
 import re
 import knowledge
+import reader
+from budgets import READ
 
 from catalog import j
 from lookup import (PREVIOUS, Trace, library_material, plan_material, previous_positions, program_scope,
@@ -40,11 +42,11 @@ def materials(s, e, question, history=(), trace=None, tools=(), selection=None):
     if not e:
         s.medical()
     outline, refs = [], []
+    selection = selection or knowledge.select(s, e, question)
     if s.bound_member is None:
         outline, refs = plan_material(s.db, plan, question, history, s.doctor, trace, tools)
-        refs.extend(library_material(s, e, question, history, trace, tools))
-    if selection is None:
-        selection = knowledge.select(s, e, question)
+        exclude = {str(x['ref']) for x in selection['skipped']}
+        refs.extend(library_material(s,e,question,history,trace,tools,exclude))
     if s.doctor and (selection['refs'] or selection['skipped']):
         trace.run('search_knowledge_base', {'范围': '本人已审核的适用版本'}, lambda: selection,
                   lambda x: {'来源': [r['title'] + ' v' + str(r['version']) for r in x['refs']],
@@ -65,7 +67,6 @@ def source_name(r):
 
 def excerpts(refs, show_stage_titles):
     data = []
-    grouped = {}
     for x in refs:
         if x['kind'] == 'personal':
             data.append(knowledge.excerpt(x))
@@ -78,12 +79,7 @@ def excerpts(refs, show_stage_titles):
                 entry['阶段名称'] = x['title'].split(' · ', 1)[-1]
             data.append(entry)
             continue
-        found = grouped.setdefault(x['ref'], {'标题': x['title'], '页区': {}})
-        label = (x.get('location') or '') + '第' + x['place'] + '页区'
-        found['页区'][label] = x['body']
-    for found in grouped.values():
-        data.append({'来源': found['标题'] + ' · ' + '、'.join(found['页区']),
-                     '正文': '\n'.join(n + '　' + text for n, text in found['页区'].items())})
+        data.append(reader.excerpt(x))
     return data
 
 
@@ -133,9 +129,17 @@ def prepare(s, eid, question, history=(), trace=None, tools=(), selection=None):
     if s.doctor and capability_only(question):
         messages.append({'role': 'user', 'content': j({'用户提问': mask(question, identity)})})
         return messages, []
-    context = {'日期': day(), '系统记录': inventory(s, e, question, trace, tools), '参考摘录': '未提供'}
+    facts_query = question
+    if e and s.doctor and '《' in question:
+        # 一句中同时点名知识文件和回执时，文件名不能成为回执标题筛选条件。
+        names = {name for name, group in reader.match_names(reader.authorized(s.db),question) if group}
+        facts_query = re.sub('《([^》]+)》',lambda m: '' if reader.normalized(m[1]).replace(' ','') in names
+                             else m[0],question)
+    context = {'日期': day(), '系统记录': inventory(s, e, facts_query, trace, tools), '参考摘录': '未提供'}
     selection = selection or knowledge.select(s, e, question)
     outline, refs = materials(s, e, question, history, trace, tools, selection)
+    if trace.reading and trace.reading.gaps:
+        context['阅读缺口'] = trace.reading.gaps
     if selection['conflict']:
         context['需核对'] = '同一主题资料存在差异，请医生核对。'
     if selection['skipped'] and s.doctor:
@@ -207,7 +211,16 @@ def prepare(s, eid, question, history=(), trace=None, tools=(), selection=None):
                         '同一章节若在多处命中，应逐项写出“目录页区”和“正文章标题页区”各自的数字与章名原文。')
     messages[0]['content'] += '\n' + '\n'.join(guidance)
     messages[0]['content'] += '\n直接回复提问者，不复述作答规则或示例。'
+    size = sum(len(m['content']) for m in messages) + len(j(prompt))
+    if size>READ.prompt_chars:
+        messages = messages[:1]
+    if len(messages[0]['content'])+len(j(prompt))>READ.prompt_chars:
+        prompt['当前资料']['阅读缺口'] = ['本次资料超过输入上限，请缩小范围，未按不完整片段推断。']
+        prompt['当前资料']['参考摘录'] = '未提供'
+        refs = []
+        if len(messages[0]['content'])+len(j(prompt))>READ.prompt_chars:
+            prompt['当前资料']['系统记录'] = {}
     messages.append({'role': 'user', 'content': j(prompt)})
-    citations = [{k: r[k] for k in ('kind', 'ref', 'version', 'place', 'title', 'location', 'source') if k in r}
+    citations = [{k: r[k] for k in ('kind', 'ref', 'version', 'place', 'title', 'location', 'source', 'section', 'paragraph', 'path', 'revision', 'filename') if k in r}
                  for r in refs if s.doctor or (s.bound_member is not None and r['kind'] == 'personal')]
     return messages, citations

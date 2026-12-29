@@ -2,6 +2,7 @@ import json
 import re
 import time
 import unicodedata
+import reader
 
 from catalog import rows, search
 
@@ -28,6 +29,7 @@ class Trace:
     def __init__(self, emit=None):
         self.calls = []
         self.emit = emit
+        self.reading = None
 
     def run(self, name, args, action, summary):
         seq = len(self.calls) + 1
@@ -240,55 +242,7 @@ def title_matches(title, query):
     return len(title) >= 2 and normal(title) in normal(query)
 
 
-def chapter_matches(c, ref, chapter):
-    heading = re.compile(r'^\s*#*\s*第\s*(' + NUM + r')\s*章(.*)$')
-    result = []
-    for line in rows(c, 'SELECT page,body FROM page WHERE ref=? AND body LIKE ? ORDER BY page', ref, '%章%'):
-        for text in line['body'].splitlines():
-            match = heading.match(text)
-            if match and numeral(match[1]) == chapter:
-                is_directory = sum(bool(heading.match(x)) for x in line['body'].splitlines()) > 1
-                result.append((line['page'], text.strip(), '目录' if is_directory else '章标题'))
-                break
-    return result
-
-
-def page_hits(c, item, question, trace):
-    ref, title = item['ref'], item['title']
-    doc = trace.run('get_knowledge_doc', {'doc_id': ref},
-                    lambda: rows(c, "SELECT title, state FROM asset WHERE ref=? AND state='已就绪'", ref),
-                    lambda x: x[0] if x else '未就绪')
-    if not doc:
-        return []
-    chapter = re.search(r'第\s*(' + NUM + r')\s*章', question)
-    page = re.search(r'第\s*(\d{1,6})\s*(?:物理)?页', question)
-    if chapter:
-        matches = trace.run('grep', {'资料': title, '章节': chapter[0]},
-                            lambda: chapter_matches(c, ref, numeral(chapter[1])),
-                            lambda batch: {'命中页区': [x[0] for x in batch]})
-    elif page:
-        matches = [(int(page[1]), '', '')]
-    else:
-        hits = trace.run('grep', {'资料': title, '查询': '相关段落'},
-                         lambda: search(c, question, ['literature'], limit=3, scope=ref),
-                         lambda batch: {'命中页区': [x['place'] for x in batch]})
-        matches = [(int(x['place']), x['body'], '') for x in hits]
-    result = []
-    for n, snippet, location in matches:
-        def read_match():
-            found = rows(c, 'SELECT body FROM page WHERE ref=? AND page=?', ref, n)
-            if found and (not snippet or snippet in found[0]['body']):
-                return snippet or found[0]['body'].strip()
-            return ''
-        text = trace.run('read', {'资料': title, '页区': n}, read_match,
-                         lambda v: {'页区': n, '摘录字符数': len(v)})
-        if text:
-            result.append({'kind': 'literature', 'ref': ref, 'version': item['current'], 'place': str(n),
-                           'title': title, 'body': text, 'location': location})
-    return result
-
-
-def library_material(s, e, question, history, trace, tools):
+def library_material(s, e, question, history, trace, tools, exclude=()):
     q = question
     if PREVIOUS.search(q) and re.search('那篇|上篇|这篇|该文|上述文献|该指南|刚才的文章|该文章|它的第', q):
         q += ' ' + next((p for p in prior_users(history) if SHELF.search(p)), '')
@@ -300,28 +254,31 @@ def library_material(s, e, question, history, trace, tools):
         return [{'kind': 'article', 'ref': t['ref'], 'title': t['title'], 'version': t['version'],
                  'place': '1', 'body': json.loads(t['payload'])['body']} for t in assigned
                 if title_matches(t['title'], q) or (len(assigned) == 1 and '《' not in q)]
+    c = s.db
+    assets = rows(c, "SELECT ref,title,state,kind,category,current FROM asset WHERE kind!='literature' ORDER BY length(title) DESC")
+    file_query = q
+    for a in assets:
+        if '《'+a['title']+'》' in file_query:
+            file_query = file_query.replace('《'+a['title']+'》','')
+    trace.reading = reader.for_doctor(s,file_query,trace=trace,tools=tools,exclude=exclude)
+    refs = list(trace.reading.refs)
     if not (SHELF.search(q) or re.search('量表|出处|核对原文|第.{1,5}章', q)
             or {'search_health_articles', 'search_knowledge_base'} & set(tools)):
-        return []
-    c = s.db
-    assets = rows(c, 'SELECT ref,title,state,kind,category,current FROM asset ORDER BY length(title) DESC')
+        return refs
     named = [a for a in assets if title_matches(a['title'], q) or
              (a['kind'] == 'scale' and a['category'] and normal(a['category']) in normal(q))]
     if not named and ('《' in q or re.search('有哪些|分别是|列出|几份|多少|目录|几篇', q)):
-        return []
+        return refs
     if not named:
         kinds = []
         if re.search('文章|患教|宣教|健康教育|科普', q) or 'search_health_articles' in tools:
             kinds.append('article')
-        if re.search('指南|文献|出处|共识|知识库|NCCN|AML|ELN', q, re.I) or 'search_knowledge_base' in tools:
-            kinds.append('literature')
         if re.search('量表|GAD|PHQ|MMAS', q, re.I):
             kinds.append('scale')
         hits = search(c, q, kinds, limit=3) if kinds else []
         named = [a for a in assets if a['ref'] in {x['ref'] for x in hits}]
-    refs = []
     found = []
-    for kind, tool in [('article', 'search_health_articles'), ('literature', 'search_knowledge_base'), ('scale', 'search_scales')]:
+    for kind, tool in [('article', 'search_health_articles'), ('scale', 'search_scales')]:
         choices = [x for x in named if x['kind'] == kind]
         if not choices:
             continue
@@ -330,9 +287,6 @@ def library_material(s, e, question, history, trace, tools):
         found += trace.run(tool, {'范围': kind, '名称': [x['title'] for x in choices]}, available,
                            lambda x: {'命中': [a['title'] for a in x]})
     for a in found:
-        if a['kind'] == 'literature':
-            refs += page_hits(c, a, q, trace)
-            continue
         def fetch():
             return rows(c, 'SELECT title,content FROM edition WHERE ref=? AND ver=?', a['ref'], a['current'])
         item = trace.run('get_health_article' if a['kind'] == 'article' else 'get_scale',

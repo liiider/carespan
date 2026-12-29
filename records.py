@@ -335,6 +335,9 @@ def inventory(s, e, q, trace, tools):
     if not e:
         if WORKLOAD.search(q):
             return workload.summary(s)
+        if re.search('《|文献|知识库|手册|笔记|指南|原文',q) and not re.search(
+                '哪些文献|有哪些|哪几|多少|目录|几篇|几份|方案|在管|列表|汇总',q):
+            return {}
         return project_list(s)
     eid, c = e['id'], s.db
     direct = SURVEY.search(q) or PAST_FORM.search(q) or 'get_record_entry' in tools
@@ -387,7 +390,7 @@ def inventory(s, e, q, trace, tools):
             result['个人随访安排'] = current_plan(c, eid) if s.doctor else '未查到已登记的个人随访安排'
         if review or monitor or (s.doctor and (REPORT.search(q) or '回执' in q)):
             receipts, ambiguous = None, False
-            if REPLY.search(q) or REPORT.search(q):
+            if REPLY.search(q) or REPORT.search(q) or RECEIPT.search(q):
                 scope, date, ambiguous = match_progress(c, eid, q, doctor=s.doctor)
                 if date or REPORT.search(q) or '回执' in q:
                     receipts = {x['receipt'] for x in scope['statuses']}

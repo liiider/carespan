@@ -4,6 +4,7 @@ import json
 import draft_context as context
 import inbox
 import knowledge
+from budgets import DRAFT, timed
 from catalog import j, one, rows, scalar
 from core import (choice, confirmed_write, date_string, day, found, integer, require, stamp, text)
 
@@ -24,7 +25,7 @@ def scope(s, d):
 def brief(s, d):
     eid, todo = scope(s, d)
     view = context.collect(s, eid, todo)
-    return {k: view[k] for k in ('knowledge', 'skipped', 'conflict', 'sources')}
+    return {k: view[k] for k in ('knowledge', 'skipped', 'conflict', 'sources', 'reading', 'file_gaps') if k in view}
 
 
 def listing(s, d):
@@ -69,6 +70,7 @@ def detail(s, d):
     return result
 
 
+@timed(DRAFT)
 def create(s, d, cfg):
     """由服务按请求编号串行化。推理期间不持有事务。"""
     s.medical()
@@ -90,7 +92,7 @@ def create(s, d, cfg):
         c.execute('BEGIN IMMEDIATE')
         require(context.collect(s, eid, todo, question)['hash'] == view['hash'], STALE, 409)
         now = stamp()
-        basis = {k: view[k] for k in ('knowledge', 'skipped', 'conflict')}
+        basis = {k: view[k] for k in ('knowledge', 'skipped', 'conflict', 'reading', 'file_gaps') if k in view}
         rid = c.execute("""INSERT INTO assist_draft(owner,eid,todo,request,request_hash,created,question,mode,
                      model,metrics,summary,facts,sources,basis,initial_hash,current_hash)
                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
