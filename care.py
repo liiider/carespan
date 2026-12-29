@@ -239,7 +239,7 @@ def workbench(s, _):
         JOIN version v ON e.program=v.ref AND e.ver=v.ver
         WHERE f.state='待发起' AND f.due<=? AND e.state='在管' ORDER BY f.due,f.id""", today)
     return {'today': today, 'tasks': tasks, 'invites': applications, 'invite_count': len(applications),
-            'todos': inbox.queue(s), 'due_plans': due}
+            'todos': inbox.queue(s, resolved_since=day(-6)), 'due_plans': due}
 
 
 def people(s, d):

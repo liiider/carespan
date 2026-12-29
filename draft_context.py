@@ -138,7 +138,7 @@ def messages(s, eid, view):
 def record_summary(facts, focus, plans):
     def point(item, unit):
         source = '档案 ' + str(item['document']) if item.get('document') else '回执 ' + str(item['todo'])
-        result = '未测' if item['value'] is None else (str(item['value'])[:80] + ' ' + unit).strip()
+        result = '未测 · ' + item['missing'][:80] if item['value'] is None else (str(item['value'])[:80] + ' ' + unit).strip()
         return f"{item['observed'][:16]} {result}（{item['category']} · {source}）"
 
     lines = []

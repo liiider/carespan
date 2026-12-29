@@ -2,6 +2,7 @@ import {
   actions, area, badge, button, esc, field, foot, forms, get, modal, options, post, state, toast, url, values,
 } from './ui.js'
 import { showDocument } from './records.js'
+import { bindHistory, historyControls, historyFilter } from './history.js'
 
 const item = (x, label) => button('open-todo', esc(label), 'plain', `data-id="${x.todo}"`)
 const time = value => esc(value?.slice(0, 16) || '日期待补充')
@@ -13,9 +14,11 @@ function point(eid, x) {
 }
 
 export function changesPanel(c, eid) {
-  return c.changes.map(x => `<div class="course-change"><strong>${esc(x.label)} ${esc(x.unit)}</strong>
+  const items = c.changes.map(x => `<div class="course-change"><strong>${esc(x.label)} ${esc(x.unit)}</strong>
     ${x.previous ? point(eid, x.previous) + '<span aria-label="到">→</span>' : ''}
-    ${point(eid, x.current)}</div>`).join('')
+    ${point(eid, x.current)}</div>`)
+  return items.slice(0, 3).join('') + (items.length > 3 ?
+    `<details><summary>另有 ${items.length - 3} 项记录</summary>${items.slice(3).join('')}</details>` : '')
 }
 
 function summary(c, eid) {
@@ -26,6 +29,7 @@ function summary(c, eid) {
   return `<div class="course-overview"><div>
     <h3>${c.changes.some(x => x.previous) || previous ? '上次以来' : '近期情况'}</h3>
     ${compare || (latest ? describe(latest) : '<p class="muted">暂无患者提交</p>')}
+    ${compare && latest?.question ? describe(latest) : ''}
     ${!compare && previous ? `<details><summary>对照上次提交</summary>${describe(previous)}</details>` : ''}
     ${c.notes.slice(0, 2).map(x => `<div class="quick-fact">${badge(x.category || '待核对')}
       ${source(eid, x.id, x.headline)}<small>${time(x.occurred || x.created)}${x.occurred ? '' : ' 登记'}</small></div>`).join('')}
@@ -55,16 +59,30 @@ export function courseBoard(data) {
         summary(c, e.id) : `<p class="muted mt8">${c.pending.length ?
           c.pending.length + ' 项待患者提交' : '暂无随访资料'}。可记录本次情况，或发起随访收集资料。</p>`}
       ${!c.plans.length && data.journey?.plan ? `<p class="muted mt8">历史旅程安排　${esc(data.journey.plan)}</p>` : ''}
-      ${c.readings.length ? `<details open class="measurement-history"><summary>监测记录 · ${c.readings.length}</summary>
-        ${c.readings.map(r => `<div class="reading-row">
+      ${c.readings.length ? `<details ${c.readings.length <= 4 ? 'open' : ''} class="measurement-history">
+        <summary>监测记录 · ${c.readings.length}</summary>
+        ${c.readings.length > 4 ? historyControls('指标、日期或核对依据', '在监测记录中查找',
+          historyFilter('status', '按监测状态筛选', ['患者自述','医生确认','未测'], '全部记录')) : ''}
+        <div class="history-rows"></div><p class="history-none muted" hidden>没有匹配的监测记录</p>
+      </details>` : ''}
+    </section>`
+}
+
+export function bindMeasurements(data) {
+  const history = document.querySelector('.measurement-history')
+  if (!history) return
+  const e = data.enrollment
+  const row = r => `<div class="reading-row">
           <span>${time(r.observed)}<small>${esc(r.label)}</small></span>
           <span><b>${r.value === null ? '未测' : esc(r.value) + ' ' + esc(r.unit)}</b><small>${esc(r.missing || r.basis)}</small></span>
           <span>${badge(r.category, r.category === '医生确认' ? 'good' : 'warn')} v${r.version}
           <small>${source(e.id, r.document, '档案 ' + r.document)}</small></span>
-          ${active ? button('review-reading', r.category === '医生确认' ? '修正' : '核对', 'plain',
+          ${e.state === '在管' ? button('review-reading', r.category === '医生确认' ? '修正' : '核对', 'plain',
             `data-id="${r.id}" data-eid="${e.id}"`) : ''}
-        </div>`).join('')}</details>` : ''}
-    </section>`
+        </div>`
+  bindHistory(history, data.course.readings, row,
+    r => [r.label, r.value, r.unit, r.observed, r.basis, r.missing, r.author, '档案 ' + r.document],
+    (r, { status }) => !status || (status === '未测' ? r.value === null : r.category === status))
 }
 
 actions['source-doc'] = async b => {
@@ -107,8 +125,20 @@ actions['review-reading'] = async b => {
     <details><summary>核对来源 · 档案 ${r.document}</summary><p class="prose">${esc(doc?.content)}</p>
       ${doc?.file ? `<a target="_blank" rel="noopener" href="${url('attachment', { id: doc.file, preview: 1 })}">查看原件</a>` : ''}</details>
     ${field('测量时间', 'observed', r.observed?.replace(' ', 'T') || '', 'required step="1"', 'datetime-local')}
+    <label class="check-line"><input type="checkbox" id="verified-missing" ${r.value === null ? 'checked' : ''}>核实为未测，不登记数值</label>
+    ${field('未测原因', 'missing', r.missing || '', 'maxlength="200"')}
     ${value}${field('核对依据', 'basis', '', 'required maxlength="500"')}
     ${foot('确认并保留原值')}</form>`)
+  const f = document.querySelector('#reading-review')
+  const box = f.querySelector('#verified-missing')
+  box.onchange = () => {
+    for (const key of ['missing', 'value']) {
+      const el = f.elements[key]
+      el.required = key === 'missing' ? box.checked : !box.checked
+      el.disabled = el.closest('label').hidden = !el.required
+    }
+  }
+  box.onchange()
 }
 
 forms['course-note'] = forms['reading-review'] = async f => {

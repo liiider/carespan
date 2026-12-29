@@ -74,6 +74,11 @@ async function snap(p, name, sizes = [1350, 1024, 390, 320], anchor) {
         if (el.matches('dialog[open],.consult-bar,.ask-bar') && (r.top < -1 || r.bottom > innerHeight + 1))
           results.push('浮层超出视口')
       }
+      for (const footer of document.querySelectorAll('dialog[open] #reading-review .dialog-footer')) {
+        const dialog = footer.closest('dialog')
+        if (!dialog.querySelector('details[open]') && innerHeight >= 568 &&
+          footer.getBoundingClientRect().bottom > dialog.getBoundingClientRect().bottom + 1) results.push('核对按钮需要滚动')
+      }
       return results
     })
     checks.push({ name, width, problems })

@@ -2032,3 +2032,24 @@
 @container(max-width: 430px) {
   .comparison-grid .form-grid { grid-template-columns: minmax(0,1fr); }
 }
+
+/* 长期回查保留当前患者与入组，搜索和翻页只影响列表。 */
+.history-controls, .history-pages { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.history-controls input { flex: 1 1 210px; min-width: 0; }
+.history-controls :is(input, select) { max-width: 100%; min-height: 38px; font-size: 14px; }
+.history-controls select { flex: 0 1 auto; width: auto; min-width: 110px; }
+.history-pages [role=status] { margin-right: auto; color: var(--muted); font-size: 13px; }
+.history-none { margin-top: 12px; }
+.case-todo > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.case-todo small { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.case-todo .badge { flex-shrink: 0; }
+.measurement-history > summary { width: fit-content; cursor: pointer; color: var(--dark); }
+@media (max-width: 520px) {
+  .history-controls :is(input, select) { width: 100%; max-width: 100%; min-height: 44px; font-size: 16px; }
+  .history-pages [role=status] { flex-basis: 100%; }
+}
+@media (max-height: 680px) {
+  #reading-review { gap: 8px; }
+  #reading-review .dialog-footer { margin-top: 4px; }
+  #reading-review .dialog-footer > * { min-width: 62px; }
+}

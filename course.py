@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import re
 from collections import defaultdict
+from decimal import Decimal
 
 from catalog import j, one, rows, scalar
 from core import (confirmed_write, date_string, day, found, integer, number, objects,
@@ -113,13 +114,18 @@ def review(s, d):
         require(not scalar(c, 'SELECT 1 FROM reading WHERE previous=?', old['id']), '这条记录已有新版，请刷新核对', 409)
         reason = text(d.get('basis'), '核对依据', 500)
         metric = json.loads(old['metric'])
-        value = parse_value(metric, d.get('value', old['value']))
+        missing = text(d.get('missing', ''), '未测原因', 200, True)
+        if missing:
+            require(d.get('value') in ('', None), '未测时不能同时填写数值')
+            value = None
+        else:
+            value = parse_value(metric, d.get('value', old['value']))
         observed = event_time(d.get('observed', old['observed']))
         require(observed, '请补充测量时间')
         version = old['version'] + 1
-        rid = c.execute("""INSERT INTO reading(eid,document,metric,value,observed,created,author,basis,category,
-                          previous,version) VALUES(?,?,?,?,?,?,?,?,'医生确认',?,?)""",
-                        (eid, old['document'], old['metric'], value, observed, stamp(), author(c),
+        rid = c.execute("""INSERT INTO reading(eid,document,metric,value,missing,observed,created,author,basis,category,
+                          previous,version) VALUES(?,?,?,?,?,?,?,?,?,'医生确认',?,?)""",
+                        (eid, old['document'], old['metric'], value, missing, observed, stamp(), author(c),
                          reason, old['id'], version)).lastrowid
         return {'id': rid, 'version': version}
     return confirmed_write(s, 'reading-review', d, apply)
@@ -138,15 +144,31 @@ def series(c, eid, *, all_versions=False):
     return readings
 
 
-def changes(readings):
-    groups = defaultdict(list)
+def changes(readings, missing):
+    # 保留每一次上报。相同项目和时点的重复值不能充当「上一次」。
+    groups = defaultdict(lambda: defaultdict(list))
     for r in readings:
         if r['observed'] and r['category'] != 'AI 提取待核对':
-            groups[(r['key'], r['label'], r['unit'], r['type'])].append(r)
+            groups[(r['key'], r['label'], r['unit'], r['type'])][r['observed']].append(r)
     result = []
-    for values in groups.values():
+    for moments in groups.values():
         def point(x):
             return {k: x[k] for k in ('id', 'observed', 'document', 'category', 'value', 'version', 'missing')}
+        values = []
+        for observed, samples in moments.items():
+            numbers = {Decimal(x['value']) if x['type'] == 'number' and x['value'] is not None
+                       else x['value'] for x in samples}
+            if len(numbers) > 1:
+                for x in samples:
+                    missing.append(dict(text=f"{observed} {x['label']}同一时点有不同结果，请核对原记录",
+                                        document=x['document'], reading=x['id']))
+                # 最新时点有冲突就没有可信的现值。前一次有冲突时也不应跨过它作比较。
+                break
+            values.append(next((x for x in samples if x['category'] == '医生确认'), samples[0]))
+            if len(values) == 2:
+                break
+        if not values:
+            continue
         first = values[0]
         result.append(dict(label=first['label'], unit=first['unit'], current=point(first),
                            previous=point(values[1]) if len(values) > 1 else None))
@@ -224,10 +246,11 @@ def overview(s, eid, plans, focus=None, *, docs=None, receipts=None, for_context
         notes.sort(key=lambda x: not (x['todo'] == primary['todo'] or x['source_document'] in docs_in_focus))
         reports.sort(key=lambda x: x['todo'] != primary['todo'])
     missing = []
+    measurements = changes(readings, missing)
     for r in readings:
         if r['category'] == 'AI 提取待核对':
             missing.append(dict(text=r['label'] + '的提取结果待医生核对', document=r['document']))
-        elif r['missing']:
+        elif r['missing'] and r['category'] != '医生确认':
             missing.append(dict(text=r['observed'] + ' ' + r['label'] + '未测 · ' + r['missing'],
                                 document=r['document'], reading=r['id']))
     reviewed = {x['source_document'] for x in notes}
@@ -260,7 +283,7 @@ def overview(s, eid, plans, focus=None, *, docs=None, receipts=None, for_context
                     previous=dict(value=value['answer'], observed=old['created'], todo=old['todo'], category='患者自述'),
                     current=dict(value=answer['answer'], observed=current['created'], todo=current['todo'], category='患者自述')))
     return dict(focus=chosen, recent=items if for_context else items[:8], open=outstanding,
-                pending=pending, notes=notes, reports=reports, readings=readings, changes=changes(readings) + comparisons,
+                pending=pending, notes=notes, reports=reports, readings=readings, changes=measurements + comparisons,
                 feedback=feedback if for_context else feedback[:12], plans=plans, missing=missing,
                 count=len(items), open_count=open_count)
 

@@ -49,13 +49,13 @@ def private_phrases(draft):
     return result
 
 
-def safe_phrase(c, value, phrases):
+def safe_phrase(c, value, phrases, identifiers):
     v = unicodedata.normalize('NFKC', value)
     generic = knowledge.normalized(v)
     if DETAIL.search(v) or any(generic[i:i+6] in phrases for i in range(len(generic)-5)):
         return False
     try:
-        knowledge.guard_general(c, value)
+        knowledge.guard_general(c, value, identifiers=identifiers)
     except Fault:
         return False
     return True
@@ -89,6 +89,7 @@ def resolve(s, d):
 def preview(s, d):
     row, edit, original, mode, target = resolve(s, d)
     phrases = private_phrases(row)
+    identifiers = knowledge.patient_identifiers(s.db)
     removed, safe = 0, []
     for k in ('reply', 'plan'):
         if edit[k] == original[k]:
@@ -97,7 +98,7 @@ def preview(s, d):
         for sentence in pieces(edit[k]):
             if knowledge.normalized(sentence) in prior:
                 continue
-            if safe_phrase(s.db, sentence, phrases):
+            if safe_phrase(s.db, sentence, phrases, identifiers):
                 safe.append(sentence)
             else:
                 removed += 1
@@ -119,9 +120,10 @@ def save(s, d):
         require(fields.get('kind') == kind, '另存类别不一致')
         version = {k: fields[k] for k in (*ALLOWED, 'when', 'unless', 'expires', 'program', 'approved') if k in fields}
         phrases = private_phrases(row)
+        identifiers = knowledge.patient_identifiers(c)
         for key in ALLOWED:
             if key in fields:
-                require(isinstance(fields[key], str) and safe_phrase(c, fields[key], phrases),
+                require(isinstance(fields[key], str) and safe_phrase(c, fields[key], phrases, identifiers),
                         '可能还含个案原话、号码、地点或个人安排，请改为不带个案信息的通用表述')
         version.update(kind=kind, review=True, source='医生改稿后独立复核')
         if target:

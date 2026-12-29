@@ -31,16 +31,19 @@ def normalized(value):
     return re.sub(r'[\s，。？！、,?!·《》“”"「」]+', '', unicodedata.normalize('NFKC', value).lower())
 
 
-def guard_general(c, *fields):
+def patient_identifiers(c):
+    return {normalized(field) for person in rows(c, 'SELECT name,phone,mrn,code FROM member')
+            for field in person.values() if field and len(field) > 1 and normalized(field)}
+
+
+def guard_general(c, *fields, identifiers=None):
     """挡住已知个案标识，不能替代医生逐字审阅。"""
     value = unicodedata.normalize('NFKC', '\n'.join(fields))
     message = '仍含可能识别个案的信息，请去除姓名、号码、原件名和个人链接后再保存'
     require(not PRIVATE.search(value), message)
     compact = normalized(value)
-    for person in rows(c, 'SELECT name,phone,mrn,code FROM member'):
-        for field in person.values():
-            if field and len(field) > 1:
-                require(normalized(field) not in compact, message)
+    known = patient_identifiers(c) if identifiers is None else identifiers
+    require(not any(token in compact for token in known), message)
 
 
 def read_origin(c, data):

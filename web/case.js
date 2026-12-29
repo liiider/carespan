@@ -27,8 +27,8 @@ import {
   pills,
 } from './ui.js'
 import { launch, manage } from './followup.js'
-import { timeline, projectTodos } from './inbox.js'
-import { courseBoard } from './course.js'
+import { timeline, projectTodos, bindTimeline } from './inbox.js'
+import { courseBoard, bindMeasurements } from './course.js'
 import { assistPanel, bindAssist } from './assist.js'
 import { openDrawer } from './chat.js'
 import { kinds, stopped, groupRecords, recordList, showDocument } from './records.js'
@@ -83,12 +83,7 @@ export async function peopleView(id, ok, frame) {
  ${button('invite-list', icon('qr', 16) + '邀请记录' + (waiting ? badge(waiting + ' 待确认', 'warn') : '') + icon('next', 14), 'plain invite-log wide')}</div><nav id="pm-patient-list">${peopleCards(list)}</nav></aside>
  <section class="profile-content">${m ? `${detailHeader('people', '患者详情', '返回列表')}<div class="detail-body" id="pm-content">${profile(m)}</div>` : `<div class="pm-empty">${icon('people', 36)}<h2>请选择患者</h2></div>`}</section></div>`,
   )
-  const project = $('#course-project')
-  if (project) project.onchange = () => {
-    const events = document.querySelectorAll('.course li')
-    for (const event of events) event.hidden = !!project.value && event.dataset.eid !== project.value
-    $('#no-events').hidden = [...events].some(event => !event.hidden)
-  }
+  if (m) bindTimeline(m)
   $('#pm-search').oninput = later(async (e) => {
     term = e.target.value
     const seq = ++querySeq,
@@ -107,14 +102,16 @@ function detailBody() {
   const records = groupRecords(data)
   const active = e.state === '在管'
   const recorded = new Map()
-  for (const x of [...data.course.readings.filter(x => x.category === '医生确认'), ...data.observations])
-    if (!recorded.has(x.key) && data.metrics.some((m) => m.key === x.key)) recorded.set(x.key, x)
+  for (const x of [...data.course.readings.filter(x => x.category === '医生确认' && x.value !== null), ...data.observations]) {
+    const metric = data.metrics.find(m => m.key === x.key && m.label === x.label && (m.unit || '') === (x.unit || ''))
+    if (metric && (!recorded.has(x.key) || x.observed > recorded.get(x.key).observed)) recorded.set(x.key, x)
+  }
   const stage = data.stages.find((x) => x.position === e.stage)
   return `<div class="detail-inner patient-detail-body">
  <section class="card dm-patient-hero"><div class="between"><div><div class="row"><h2>${esc(e.title)}</h2>${badge(e.state, active ? 'good' : '')}${badge('v' + e.ver)}</div>
  <p class="muted mt8">${esc([e.name, e.member_code, e.mrn].filter(Boolean).join(' · '))} · <span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(e.started.slice(0, 16))} 入组</p></div>
  <div class="row">${button('case-ai', icon('assistant', 17) + 'AI 助手')}${active ? launch(e.id) : ''}${active ? button('end-care', '结束入组', 'btn danger') : ''}</div></div>
- <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>已评估 <b>${recorded.size}/${data.metrics.length}</b></span></div>
+ <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>医生已核实指标 <b>${recorded.size}/${data.metrics.length}</b></span></div>
 </section>
  ${courseBoard(data)}
  ${assistPanel(data.course, e)}
@@ -124,7 +121,7 @@ function detailBody() {
  ${data.decisions.length ? `<section class="card span-2">${head('决策与依据', data.decisions.length)}
  ${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}</section>` : ''}
  <section class="card span-2">${head('观测指标', data.metrics.length, active ? button('reextract', '重新抽取', 'btn small') : '')}
- <p class="muted">有记录 ${recorded.size} 项 · 未记录 ${data.metrics.length - recorded.size} 项</p>
+ <p class="muted">医生已核实 ${recorded.size} 项 · 尚未核实 ${data.metrics.length - recorded.size} 项</p>
  ${data.metrics.length ? `<details class="mt8" ${data.metrics.length <= 6 ? 'open' : ''}><summary>查看所有指标</summary><div class="obs-grid">${data.metrics.map((m) => `<div><span>${esc(m.label)}</span><b>${esc(recorded.get(m.key)?.value ?? '—')} <small>${esc(recorded.get(m.key)?.unit ?? m.unit)}</small></b></div>`).join('')}</div></details>` : ''}</section>
  <section class="card">${head('近期任务', data.tasks.length, `<div class="row">${data.assessments.length ? countBtn('测评记录', 'assessments', data.assessments.length) : ''}${countBtn('查看全部', 'tasks')}</div>`)}<div id="recent-tasks"></div></section>
  <section class="card">${head('最近档案', records.length, countBtn('查看全部', 'documents'))}<p class="muted">共 ${data.documents.length} 份来源</p>${recordList(records.slice(0, 5), true) || empty('暂无档案文档')}</section>
@@ -320,6 +317,7 @@ export async function caseView(eid, channel, ref, ok, frame) {
   bindCaseDraft(channel === 'draft' ? ref : undefined)
 }
 function bindCaseDraft(resume) {
+  bindMeasurements(data)
   const eid = data.enrollment.id
   bindAssist($('.case-assist'), async id => {
     const next = await get('overview', { eid })

@@ -81,7 +81,7 @@ def links(c, tid, eid):
                 stamp(), tid, eid)
 
 
-def queue(s, *, eid=None, todo_id=None):
+def queue(s, *, eid=None, todo_id=None, resolved_since=None):
     s.medical()
     result = rows(s.db, """SELECT t.*,m.name,m.code,m.mrn,v.title AS program,e.state AS enrollment_state,
         e.started, a.score,a.band,a.alerts,h.question
@@ -90,7 +90,8 @@ def queue(s, *, eid=None, todo_id=None):
         LEFT JOIN assessment a ON a.task=t.task AND a.eid=t.eid
         LEFT JOIN handoff h ON h.id=t.handoff AND h.member=t.member AND h.eid=t.eid
         WHERE (? IS NULL OR t.eid=?) AND (? IS NULL OR t.id=?)
-        ORDER BY t.priority DESC,t.created,t.id""", eid, eid, todo_id, todo_id)
+        AND (? IS NULL OR t.resolved_at IS NULL OR t.resolved_at>=?)
+        ORDER BY t.priority DESC,t.created,t.id""", eid, eid, todo_id, todo_id, resolved_since, resolved_since)
     if not result:
         return []
     by_id = {x['id']: x for x in result}
@@ -99,6 +100,9 @@ def queue(s, *, eid=None, todo_id=None):
         hydrate(item, 'reasons', 'alerts')
         item['wait_minutes'] = max(0, int((now - dt.datetime.fromisoformat(item['created'])).total_seconds() // 60))
         item['files'] = []
+    if resolved_since:
+        # 工作台只需要原因标签，原件清单在打开个案或处理详情时取。
+        return result
     files = rows(s.db, """SELECT b.id AS todo,f.id,f.name,f.mime FROM document d
         JOIN attachment f ON f.id=d.file AND f.eid=d.eid
         JOIN todo b ON b.eid=d.eid AND (d.task=b.task OR f.owner='handoff:'||b.handoff)

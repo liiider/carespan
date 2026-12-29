@@ -6,6 +6,7 @@ import { forwarding } from './followup.js'
 import { kinds } from './records.js'
 import { assistPanel, bindAssist, todoFacts } from './assist.js'
 import { candidates } from './extraction.js'
+import { bindHistory, historyControls, historyFilter } from './history.js'
 
 const labels = { read: '已阅', internal_note: '内部备注', public_reply: '患者回复',
   contact_log: '登记联系', schedule_next: '安排下次随访', complete: '处理结果' }
@@ -18,10 +19,20 @@ const visibility = x => x.visible_to_patient ? badge('已公开', 'good') : badg
 
 export function timeline(person) {
   if (!person.timeline.length) return ''
+  const kinds = [...new Set(person.timeline.map(x => x.kind))]
   return `<section class="course card space"><div class="between"><h2>长期病程</h2>
     <select id="course-project" aria-label="按入组筛选">${options([['', '全部入组'], ...person.enrollments.map(x =>
       [x.id, x.title + ' · ' + x.started.slice(0, 10) + ' #' + x.id])])}</select></div>
-    <ol>${person.timeline.map(x => `<li data-eid="${x.eid}">
+    ${person.timeline.length > 8 ? historyControls('日期、原话、文件名或档案号', '在病程中查找',
+      historyFilter('kind', '按病程类型筛选', kinds, '全部类型')) : ''}
+    <ol class="history-rows"></ol>
+    <p class="muted history-none" id="no-events" hidden>暂无匹配的病程记录</p></section>`
+}
+
+export function bindTimeline(person) {
+  const root = $('.profile .course')
+  if (!root) return
+  const row = x => `<li data-eid="${x.eid}">
       <small>${esc(x.occurred || '发生时间待补充')} · ${esc(x.program)} · #${x.eid}</small>
       <div class="row"><b>${esc(x.kind)}</b>${badge(x.category, x.category === '医生确认' ? 'good' : x.category === 'AI 提取待核对' ? 'warn' : '')}
       ${x.kind === '患者回复' ? visibility(x) : x.kind === '内部备注' ? locked : x.status && x.status !== x.category ? badge(x.status) : ''}
@@ -32,15 +43,21 @@ export function timeline(person) {
       <small>${esc([x.author, x.version && 'v' + x.version, x.basis, x.document && '档案 ' + x.document,
         x.registered && x.registered !== x.occurred && x.registered + ' 登记'].filter(Boolean).join(' · '))}</small>
       ${x.document ? button('source-doc', '查看档案', 'plain', `data-eid="${x.eid}" data-id="${x.document}"`) : ''}
-      ${x.source_document ? button('source-doc', '查看依据', 'plain', `data-eid="${x.eid}" data-id="${x.source_document}"`) : ''}</li>`).join('')}</ol>
-    <p class="muted" id="no-events" hidden>暂无病程记录</p></section>`
+      ${x.source_document ? button('source-doc', '查看依据', 'plain', `data-eid="${x.eid}" data-id="${x.source_document}"`) : ''}</li>`
+  bindHistory(root, person.timeline, row,
+    x => [x.content, x.kind, x.category, x.author, x.occurred, x.registered, x.program, x.status, x.basis,
+      x.document && '档案 ' + x.document, x.todo && '回执 ' + x.todo],
+    (x, { kind }) => !kind || kind === x.kind, $('#course-project', root))
 }
 
 export function projectTodos(items) {
   if (!items.length) return ''
+  const sorted = [...items].sort((a,b) => !!a.resolved_at - !!b.resolved_at || b.created.localeCompare(a.created) || b.id - a.id)
+  const row = x => button('open-todo', `<span>${esc(x.question || x.title)}<small>${x.created.slice(0, 16)} · 回执 ${x.id}</small></span>${tag(x)}`,
+    'case-todo between', `data-id="${x.id}"`)
   return `<section class="card span-2"><div class="row"><h2>处理记录</h2>${badge(items.length)}</div>
-    ${items.map(x => button('open-todo', `<span>${esc(x.question || x.title)}</span>${tag(x)}`,
-      'case-todo between', `data-id="${x.id}"`)).join('')}</section>`
+    ${sorted.slice(0,5).map(row).join('')}${sorted.length > 5 ? `<details class="mt8"><summary>另外 ${sorted.length - 5} 条处理记录</summary>
+    ${sorted.slice(5).map(row).join('')}</details>` : ''}</section>`
 }
 
 const elapsed = n => n < 1 ? '刚刚' : n < 60 ? n + ' 分钟' : n < 1440 ? Math.floor(n / 60) + ' 小时' : Math.floor(n / 1440) + ' 天'
