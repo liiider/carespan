@@ -11,7 +11,7 @@ from programs import save_program
 from care import EXPERIENCE, add_member, dispatch, join, submission
 from core import ARCHIVE_PROGRAM, DEMO_MOBILE, DOCTOR, DOCTOR_DEFAULTS, Scope, member_code, phone_owner, stamp
 
-SCHEMA_VERSION = '10'
+SCHEMA_VERSION = '11'
 SNAPSHOT = {'来源': '虚构成员旅程', '旅程版本': 'v7', '关键信息': 4, '已溯源': 4,
             '说明': '阶段与推荐来自预设资料，问卷结果不改变阶段。'}
 PROTECTED = ('member', 'enrollment', 'task', 'document', 'attachment', 'conversation', 'message', 'notice',
@@ -130,6 +130,9 @@ def upgrade_section(c, version):
     if version == 10:
         import files
         files.import_legacy(c)
+    if version == 11:
+        import wiki
+        wiki.initialize(c)
     c.execute("UPDATE meta SET value=? WHERE key='schema'", (str(version),))
 
 
@@ -181,6 +184,8 @@ def compare_originals(original, upgraded):
         tables += ('reuse_event', 'comparison', 'comparison_review', 'draft_reference')
     if int(version) >= 10:
         tables += ('kb_file', 'kb_version', 'kb_page', 'kb_job', 'kb_change')
+    if int(version) >= 11:
+        tables += ('wiki_topic','wiki_scan','wiki_entry','wiki_impact','wiki_action','knowledge_proposal')
     for table in tables:
         before = original.execute(f'SELECT * FROM {table} ORDER BY rowid')
         columns = ','.join('"' + field[0].replace('"', '""') + '"' for field in before.description)
@@ -257,7 +262,9 @@ def populate(c, initial):
         doc, patient = demo_scopes(c)
         if imported:
             import files
+            import wiki
             files.import_legacy(c)
+            wiki.initialize(c)
             program = {'ref': ARCHIVE_PROGRAM, 'ver': 1}
         else:
             program = save_program(doc, {

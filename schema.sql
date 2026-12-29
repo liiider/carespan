@@ -236,3 +236,40 @@ CREATE TABLE kb_change(
     id INTEGER PRIMARY KEY, ref TEXT NOT NULL, version INTEGER NOT NULL, actor TEXT NOT NULL,
     action TEXT NOT NULL, created TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
 CREATE INDEX kb_history ON kb_change(ref,version,id);
+
+
+-- v11 personal wiki
+CREATE TABLE wiki_topic(
+    id INTEGER PRIMARY KEY, owner TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(owner,key));
+CREATE TABLE wiki_scan(
+    ref TEXT NOT NULL, version INTEGER NOT NULL, source TEXT NOT NULL, created TEXT NOT NULL,
+    warning TEXT NOT NULL DEFAULT '', PRIMARY KEY(ref,version),
+    FOREIGN KEY(ref,version) REFERENCES kb_version(ref,version) ON DELETE CASCADE);
+CREATE TABLE wiki_entry(
+    id INTEGER PRIMARY KEY, topic INTEGER NOT NULL REFERENCES wiki_topic,
+    ref TEXT NOT NULL, version INTEGER NOT NULL, ord INTEGER NOT NULL, page INTEGER NOT NULL,
+    section INTEGER NOT NULL, paragraph INTEGER NOT NULL, path TEXT NOT NULL,
+    body TEXT NOT NULL, digest TEXT NOT NULL, kind TEXT NOT NULL,
+    previous INTEGER REFERENCES wiki_entry ON DELETE SET NULL, revision INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL CHECK(state IN ('待审核','重复','已拒绝','已采纳','已停用','仅索引')),
+    item INTEGER, edition INTEGER, created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(ref,version,ord),
+    FOREIGN KEY(ref,version) REFERENCES wiki_scan(ref,version) ON DELETE CASCADE,
+    FOREIGN KEY(item,edition) REFERENCES knowledge_version(item,version));
+CREATE INDEX wiki_by_topic ON wiki_entry(topic,id);
+CREATE INDEX wiki_by_digest ON wiki_entry(digest,topic);
+CREATE INDEX wiki_by_state ON wiki_entry(state,topic);
+CREATE TABLE wiki_impact(
+    entry INTEGER NOT NULL REFERENCES wiki_entry ON DELETE CASCADE, item INTEGER NOT NULL, version INTEGER NOT NULL,
+    PRIMARY KEY(entry,item,version), FOREIGN KEY(item,version) REFERENCES knowledge_version(item,version));
+CREATE INDEX wiki_affected ON wiki_impact(item,version);
+CREATE TABLE wiki_action(
+    id INTEGER PRIMARY KEY, entry INTEGER REFERENCES wiki_entry, topic INTEGER NOT NULL REFERENCES wiki_topic,
+    action TEXT NOT NULL, actor TEXT NOT NULL, created TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '');
+CREATE TABLE knowledge_proposal(
+    id INTEGER PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('改稿','外部修订')),
+    signature TEXT NOT NULL, source TEXT NOT NULL, fields TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL CHECK(state IN ('待审核','已采纳','已拒绝')), actor TEXT NOT NULL,
+    created TEXT NOT NULL, updated TEXT NOT NULL, item INTEGER, edition INTEGER,
+    UNIQUE(owner,kind,signature), FOREIGN KEY(item,edition) REFERENCES knowledge_version(item,version));
+CREATE INDEX proposal_queue ON knowledge_proposal(owner,state,kind);

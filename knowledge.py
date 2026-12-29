@@ -74,8 +74,16 @@ def read_origin(c, data):
     require(body and body.strip(), '该页没有可核对的正文')
     checksum = hashlib.sha256(body.encode()).hexdigest()
     require(data.get('checksum', checksum) == checksum, '原文已变化，请重新核对', 409)
-    return dict(ref=ref, title=a['title'], kind=a['kind'], version=ver, page=page, excerpt=body[:6000],
-                checksum=checksum, chars=len(body))
+    pointer = dict(ref=ref, title=a['title'], kind=a['kind'], version=ver, page=page, excerpt=body[:6000],
+                   checksum=checksum, chars=len(body))
+    if data.get('section') is not None:
+        section = integer(data['section'])
+        position = integer(data.get('paragraph'))
+        row = found(one(c, """SELECT path,body FROM wiki_entry WHERE ref=? AND version=? AND page=?
+                           AND section=? AND paragraph=?""", ref,ver,page,section,position), '原文段落')
+        pointer.update(section=section,paragraph=position,path=row['path'],excerpt=row['body'][:6000],
+                       chars=len(row['body']))
+    return pointer
 
 
 def unpack(v):
@@ -92,8 +100,24 @@ def item(s, d):
                      integer(d.get('id')), s.owner), '条目')
 
 
+# 冲突处理中，患者端不取有关批准正文。医生能看到同一项的暂停原因。
+HOLDS = """SELECT i.item,i.version FROM wiki_impact i JOIN wiki_entry w ON w.id=i.entry
+          JOIN kb_file f ON f.ref=w.ref AND f.disabled=0
+          JOIN asset a ON a.ref=w.ref AND a.current=w.version AND a.state='已就绪'
+          WHERE w.kind='冲突' AND w.state IN ('待审核','已采纳','仅索引')"""
+
+
+def has_review(c):
+    return scalar(c, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='wiki_impact'")
+
+
+def held_versions(c):
+    return {tuple(x) for x in c.execute(HOLDS)} if has_review(c) else set()
+
+
 def detail(s, d):
     k = item(s, d)
+    k['held'] = (k['id'], k['active']) in held_versions(s.db)
     k['versions'] = [unpack(v) for v in rows(s.db, """SELECT * FROM knowledge_version
                        WHERE item=? ORDER BY version DESC""", k['id'])]
     k['actions'] = rows(s.db, 'SELECT * FROM knowledge_action WHERE item=? ORDER BY id DESC', k['id'])
@@ -112,6 +136,7 @@ def listing(s, d):
     s.medical()
     q = text(d.get('q', ''), '搜索词', 200, True).lower()
     items = []
+    held = held_versions(s.db)
     for r in rows(s.db, """SELECT k.id,k.active,k.revision,k.head,k.updated,v.title,v.kind,v.scope,v.body,
           a.patient IS NOT NULL AS approved,a.scope AS current_scope,a.title AS current_title,
           v.reviewer IS NULL AS draft,v.origin_ref IS NOT NULL AS linked
@@ -122,6 +147,7 @@ def listing(s, d):
         r.update(json.loads(r.pop('scope')))
         active_scope = json.loads(r.pop('current_scope') or '{}')
         r['expired'] = bool(active_scope.get('expires') and active_scope['expires'] < day())
+        r['held'] = (r['id'], r['active']) in held
         r['preview'] = r.pop('body')[:120]
         items.append(r)
     return dict(items=items, kinds=KINDS, conditions=CONDITIONS)
@@ -280,6 +306,12 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
         s.medical()
     patient = not s.doctor or audience == 'patient'
     sql = PERMITTED if patient else ACTIVE + ' AND v.reviewer IS NOT NULL'
+    blocked = set()
+    if has_review(s.db):
+        if patient:
+            sql += ' AND (v.item,v.version) NOT IN (' + HOLDS + ')'
+        else:
+            blocked = held_versions(s.db)
     items = rows(s.db, sql, DOCTOR, e['program'] if e else None, day()) if patient else rows(s.db, sql, DOCTOR)
     if not items:
         return dict(refs=[], skipped=[], conflict=False)
@@ -304,6 +336,8 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
                 skipped.append(dict(title=v['title'], version=v['version'], ref=str(v['id']), reason=reason))
             continue
         ref = citation(v, patient)
+        if (v['id'], v['version']) in blocked:
+            ref['conflict'] = True
         group = normalized(v['group'])
         if not group and v['kind'] in ('rule', 'reply'):
             group = v['kind'] + '|' + '|'.join(sorted(map(normalized, words)))
@@ -311,7 +345,7 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
             groups.setdefault(group, []).append(ref)
         rank = ranks.get(str(v['id']), 100)
         results.append((ref, score, rank, v['id']))
-    conflict = False
+    conflict = any(r[0].get('conflict') for r in results)
     for siblings in groups.values():
         if len({normalized(r['body']) for r in siblings}) > 1:
             conflict = True

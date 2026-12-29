@@ -40,6 +40,7 @@ import model
 import model_store
 import programs
 import workload
+import wiki
 from catalog import HERE, connect, j
 from core import Fault, Scope, auth, day, integer, owner_for, require, stamp, text
 from workspace import initialize, working_path
@@ -84,6 +85,8 @@ READ = {
     'library': library.listing,
     'asset': library.detail,
     'file-history': bookcase.history,
+    'wiki': wiki.board,
+    'wiki-history': wiki.history,
     'knowledge': knowledge.listing,
     'knowledge-detail': knowledge.detail,
 }
@@ -131,6 +134,8 @@ WRITE = {
     'knowledge-preview': knowledge.preview,
     'knowledge-save': knowledge.save,
     'knowledge-disable': knowledge.disable,
+    'wiki-review': wiki.review,
+    'wiki-rename': wiki.rename,
     'trial': library.trial,
     'thread-create': chat.new_thread,
 }
@@ -356,6 +361,10 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'file-query':
                 require(post, '请提交问题', 405)
                 return self.send_json(bookcase.ask(s, data, self.server.provider))
+            if name == 'wiki-suggest':
+                s.medical()
+                require(post, '请提交待核对的资料', 405)
+                return self.send_json(wiki.proposal(s, data, self.server.provider))
             if name == 'file-export':
                 require(not post, '下载请求无效', 405)
                 with c:

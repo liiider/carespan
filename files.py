@@ -187,6 +187,9 @@ def project(c, f, v):
         for p in pages:
             index_text(c, 'literature', ref, ver, v['title'], str(p['page']), p['body'])
     c.execute('UPDATE kb_file SET revision=revision+1 WHERE ref=?', (ref,))
+    if state == '已就绪':
+        import wiki
+        wiki.refresh(c, ref, ver)
 
 
 def finish(c, ref, ver, pages, engine, *, error='', structure=None, uncertain=()):
@@ -320,6 +323,8 @@ def change(s, d):
             integer(d.get('revision', f['revision'])) == f['revision'], '文件已更新，请重开核对。', 409)
     if action == 'delete':
         used = (scalar(c, 'SELECT 1 FROM knowledge_version WHERE origin_ref=?', ref) or
+                scalar(c, 'SELECT 1 FROM wiki_action a JOIN wiki_entry w ON w.id=a.entry WHERE w.ref=?',ref) or
+                scalar(c, 'SELECT 1 FROM wiki_entry w JOIN wiki_entry p ON p.id=w.previous WHERE p.ref=? AND w.ref!=p.ref',ref) or
                 scalar(c, 'SELECT 1 FROM message WHERE instr(context,?)', ref) or
                 scalar(c, 'SELECT 1 FROM assist_draft WHERE instr(sources,?) OR instr(basis,?)', ref, ref) or
                 scalar(c, 'SELECT 1 FROM comparison WHERE instr(sources,?) OR instr(variants,?)', ref, ref))
@@ -342,6 +347,7 @@ def change(s, d):
     disabled = action == 'disable'
     require(bool(f['disabled']) != disabled and f['current'], '文件状态已更新', 409)
     c.execute('UPDATE kb_file SET disabled=?,revision=revision+1 WHERE ref=?', (disabled, ref))
+    c.execute('UPDATE wiki_entry SET revision=revision+1 WHERE ref=? AND version=?', (ref, f['current']))
     if disabled:
         knowledge.invalidate(c, ref)
         c.execute("UPDATE asset SET state='已停用' WHERE ref=?", (ref,))
