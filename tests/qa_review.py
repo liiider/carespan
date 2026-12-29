@@ -139,7 +139,15 @@ def initialize(path,study,work,*,practice=False):
     if not practice:
         require(len(study['pairs'])==10 and len(work)==10,'需要完整的十组材料')
         require(all(p['eligible'] for p in study['pairs']),'存在非完整推理，不能作为正式盲评')
-        require(all(x['assisted']['mode']=='private' for x in work),'有一份计时草稿未使用真实模型')
+        require(all(x['assisted']['mode']=='private' and x['assisted'].get('metrics',{}).get('end')=='stop'
+                    for x in work),'有一份计时草稿未完成真实推理')
+        require({x['manual']['id'] for x in work}==set(range(1,11)) and
+                all(x['manual']['id']==x['assisted']['id'] and
+                    x['manual']['question']==x['assisted']['question'] and
+                    x['manual']['mode']=='manual' and 'initial' not in x['manual'] and
+                    x['manual']['business']!=x['assisted']['business'] and
+                    len(x['manual']['business'])==len(x['assisted']['business']) for x in work),
+                '配对病例缺失、重复或两组资料条件不符')
     schedule=timed_order(work)
     os.close(os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600))
     with closing(sqlite3.connect(path)) as db,db:
