@@ -17,13 +17,13 @@ function visibleList() {
   $('#personal-list').hidden = start && !start.hidden
   const rows = catalog.items.filter(v => (!kind || v.kind === kind) &&
     (!filter || (filter === 'draft' ? v.draft : filter === 'off' ? !v.active || v.expired :
-      v.active && !v.expired && (filter === 'approved' ? v.approved : !v.approved))))
+      v.active && !v.expired && !v.held && (filter === 'approved' ? v.approved : !v.approved))))
   $('#knowledge-count').textContent = rows.length + ' 条'
   $('#personal-list').innerHTML = rows.length
     ? rows.map(v => `<a class="knowledge-row" href="${link(v.id)}">
         <div><div class="row"><strong>${esc(v.title)}</strong>${v.draft ? badge('草稿 v' + v.head) : ''}</div>
         <p>${esc(catalog.kinds[v.kind])} · ${esc(v.applies || v.preview)}</p></div>
-        <div>${v.active && !v.expired ? badge(v.approved ? '患者可引用' : '仅本人', v.approved ? 'good' : '') +
+        <div>${v.held ? badge('差异待复核', 'bad') : v.active && !v.expired ? badge(v.approved ? '患者可引用' : '仅本人', v.approved ? 'good' : '') +
           `<span>v${v.active} 使用中</span>` : badge(v.expired ? '已过期' : v.draft ? '待审核' : '已停用')}</div>
         <time>${esc(v.updated.slice(0, 10))}</time>${icon('next', 16)}</a>`).join('')
     : empty('没有符合条件的条目')
@@ -63,7 +63,7 @@ function useList() {
 }
 
 const cite = origin => origin
-  ? `<a class="link" href="#knowledge/${esc(origin.kind)}/${esc(origin.ref)}${origin.kind === 'literature' ? '/' + origin.page + '-v' + origin.version : ''}">${esc(origin.title)} · v${origin.version}${origin.kind === 'literature' ? ' · 第 ' + origin.page + ' 页区' : ''} ↗</a>`
+  ? `<a class="link" href="#knowledge/${esc(origin.kind)}/${esc(origin.ref)}${origin.kind === 'literature' ? '/' + origin.page + '-v' + origin.version + (origin.section ? '-s' + origin.section : '') : ''}">${esc(origin.title)} · v${origin.version}${origin.kind === 'literature' ? ' · 第 ' + origin.page + ' 页区' : ''} ↗</a>`
   : ''
 function originNote(origin) {
   return !origin ? '' : `<details class="source-note"><summary>核对原文 · ${esc(origin.title)}</summary>
@@ -94,7 +94,8 @@ function detailView(k, v) {
         ${origin ? `<a class="link" href="#case/${origin.eid}/draft/${origin.draft}">回查改稿 #${origin.draft} · v${origin.edit} ↗</a>` : ''}
       </section>
       <section class="card stack"><div class="row"><h2>患者咨询</h2>
-        ${v.approved && k.active === v.version && !v.expired ? badge('允许引用', 'good') : badge('当前不可引用')}</div>
+        ${v.approved && k.active === v.version && !v.expired && !k.held ? badge('允许引用', 'good') : badge('当前不可引用')}</div>
+        ${k.held && k.active === v.version ? '<p class="book-gap">新资料与这版内容有差异，已暂停患者引用。<a class="link" href="#knowledge/review">核对差异 ↗</a></p>' : ''}
         ${v.approved ? `<div><strong>${esc(v.patient.title)}</strong><p class="prose mt8">${esc(v.patient.body)}</p>
           <p class="muted mt8">出处　${esc(v.patient.source)}</p></div>` : '<p class="muted">未批准患者说明，医生要点仅本人可用。</p>'}
       </section></div>

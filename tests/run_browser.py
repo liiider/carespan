@@ -17,12 +17,12 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('files', 'formats', 'reader', 'intents', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('files', 'formats', 'reader', 'intents', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
-          'files': 'blank', 'formats': 'blank'}
+          'files': 'blank', 'wiki':'blank', 'formats': 'blank'}
 
 
 def mock_answer(messages, write, cfg):
@@ -113,7 +113,7 @@ def run(name, output, *, local=None):
             populate_year(path)
         provider = None if name == 'm1' or name in OFFLINE else {'model': 'qa-m0-mock'}
         if local:
-            assert name in ('files','reader','intents') and provider is None and local['provider'] == 'local'
+            assert name in ('files','reader','intents','wiki') and provider is None and local['provider'] == 'local'
             model.save_settings(local, path, 'private')
         with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop', *DIGITAL)) as server:
             print(name, path.stem, flush=True)
@@ -138,7 +138,7 @@ def run(name, output, *, local=None):
                 with app.patient_site(server, 0 if name in ('site', 'demo', 'reader', 'intents') else None) as site:
                     env['TEST_PATIENT_PORT'] = str(site.server_port) if site else ''
                     subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
-                if name in ('files', 'formats'):
+                if name in ('files', 'formats','wiki'):
                     from catalog import connect, scalar
                     from contextlib import closing
                     with closing(connect(path)) as c:

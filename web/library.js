@@ -34,6 +34,7 @@ import {
 } from './bookcase.js'
 import { answers } from './patient-forms.js'
 import { personalView } from './knowledge.js'
+import { wikiView } from './wiki.js'
 const labels = {
   literature: ['文件', '份文档', '搜索标题或正文', '上传文档'],
   scale: ['量表库', '个量表', '搜索名称或代码', '新建量表'],
@@ -74,7 +75,8 @@ function tabStrip(kind) {
       ([id, l]) =>
         `<a href="#${base(id)}" class="${kind === id ? 'current' : ''}">${l[0]}<span>${items.filter((x) => x.kind === id).length}</span></a>`,
     )
-    .join('')}<a href="#knowledge/personal" class="${kind === 'personal' ? 'current' : ''}">我的数字医生</a></nav>`
+    .join('')}${[['wiki','主题'], ['review','待审核'], ['personal','我的数字医生']].map(([id,name]) =>
+      `<a href="#knowledge/${id}" class="${kind === id ? 'current' : ''}">${name}</a>`).join('')}</nav>`
 }
 function grid(records) {
   const filtered = records.filter((x) => x.kind === selected && (!category || x.category === category))
@@ -175,6 +177,11 @@ a.kind === 'scale'
  }`
 }
 export async function knowledgeView(type, ref, page, current, frame) {
+  if (type === 'wiki' || type === 'review') {
+    items = await get('library')
+    if (current()) return wikiView(type, ref, current, frame, tabStrip(type))
+    return
+  }
   if (type === 'history') {
     items = await get('library')
     if (current()) return changes(current, frame, tabStrip('literature'))

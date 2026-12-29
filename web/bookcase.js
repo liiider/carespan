@@ -167,12 +167,13 @@ actions['book-export'] = () => {
 }
 
 export async function changes(current, frame, nav) {
-  const items = await get('file-history')
+  const [log, review] = await Promise.all([get('file-history'),get('wiki-history')])
+  const items = [...review,...log].sort((a,b) => b.created.localeCompare(a.created))
   if (!current()) return
   const list = items.map(x => {
     const title = esc(x.title || '未引用的文件已删除')
-    const link = esc(filePath(x.ref,1,x.version))
-    return `<li><time>${esc(x.created)}</time><div>${x.title?`<a class="link" href="#${link}">${title} · v${x.version}</a>`:title}
+    const link = x.ref ? esc(filePath(x.ref,x.page,x.version,x.section)) : 'knowledge/wiki/' + x.topic
+    return `<li><time>${esc(x.created)}</time><div>${x.title?`<a class="link" href="#${link}">${title}${x.version?' · v'+x.version:''}</a>`:title}
        <p class="muted">${esc(x.detail || x.actor)}</p></div>${badge(x.action)}</li>`
   }).join('')
   frame('knowledge',`${nav}<div class="scroll-pane"><div class="catalog"><div class="book-head"><h1>更新记录</h1>
@@ -210,6 +211,7 @@ export function versions(a) {
     ${!active && a.current ? `<p>此版本不参与新回答。${link(a.current,'打开当前版 v'+a.current)}</p>`:''}
     ${active && !head ? `<p>新版本暂未替换当前原文。${link(a.head,'查看 v'+a.head)}</p>`:''}
     <div class="row book-actions">
+      ${active && !a.disabled && a.state==='已就绪'?`<a href="#knowledge/review/${esc(a.ref)}" class="btn small">核对本版差异</a>`:''}
       ${head && !a.disabled && a.uploaded ? action('retry','重新解析',busy?'disabled':''):''}
       ${head && !a.disabled && ['失败','部分可读'].includes(a.parse_state) && !busy ?button('supplement','人工补录','btn small'):''}
       ${a.current && active? (a.disabled ? action('enable','恢复查阅'): action('disable','停用文件')):''}
