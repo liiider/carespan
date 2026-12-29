@@ -1,12 +1,13 @@
 """V41 冻结题集离线重放。只读全新虚构快照。只将输出保存在专用本机目录，评分单独执行。"""
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import partial
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ import gateway
 import grounding
 import knowledge
 import model
+import workspace
 import qa_exam_data as data
 import qa_read_modes as reading
 from qa_inference import inference
@@ -67,26 +69,65 @@ def sources_digest():
     return draft_context.digest([(p.name,hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(critical)])
 
 
+def snapshots(root):
+    for key in ('pending', 'finished'):
+        path = root/('qa-'+key+'.sqlite3')
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('快照缺失或指向其他文件')
+        for suffix in ('-wal', '-journal'):
+            side = path.with_name(path.name+suffix)
+            if side.is_symlink() or (side.exists() and side.stat().st_size):
+                raise ValueError('存在未合入快照的事务，请停止评测并检查原始记录')
+        yield path
+
+
 def snapshot(root):
-    paths=[root/('qa-'+key+'.sqlite3') for key in ('pending','finished')]
-    return [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
+    return [hashlib.sha256(p.read_bytes()).hexdigest() for p in snapshots(root)]
 
 
-def create(name):
+def copy_snapshots(previous, target, info):
+    """只复制已冻结的两份虚构快照。保留随机生成的方案与资料编号，不复制任何答卷或评语。"""
+    for path, digest in zip(snapshots(previous), info['snapshots']):
+        payload = path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != digest:
+            raise ValueError('来源已变更，不能复用')
+        dest = target/path.name
+        with dest.open('xb') as file:
+            os.fchmod(file.fileno(), 0o600)
+            file.write(payload)
+        with closing(sqlite3.connect(dest.as_uri()+'?mode=ro&immutable=1', uri=True)) as db:
+            workspace.check_database(db)
+    if snapshot(previous) != info['snapshots'] or snapshot(target) != info['snapshots']:
+        raise ValueError('两轮业务快照不一致')
+    return info['ids']
+
+
+def create(name, previous=None):
     root=folder(name)
+    limits = {k:vars(v) for k,v in budgets.TASKS.items()}
+    settings = dict(business_day=str(data.FIXED), limits=limits, context=4096, temperature=0,
+                    max_tokens=768, seed=45)
+    if previous:
+        reference = folder(previous)
+        old = manifest(reference)
+        if any(old[key] != value for key,value in json.loads(j(settings)).items()):
+            raise ValueError('前次时钟、模型参数或预算不一致')
     root.mkdir(0o700,parents=True)
-    ids=data.prepare(root)
+    ids=copy_snapshots(reference, root, old) if previous else data.prepare(root)
     (root/'rows').mkdir(0o700)
-    info=dict(ids=ids,code=version(),runtime=sources_digest(),snapshots=snapshot(root),business_day=str(data.FIXED),
+    info=dict(ids=ids,code=version(),runtime=sources_digest(),snapshots=snapshot(root),
               exam=hashlib.sha256(data.checked('exam.tsv').encode()).hexdigest(),
               materials=hashlib.sha256(data.checked('sources.json').encode()).hexdigest(),
-              limits={k:vars(v) for k,v in budgets.TASKS.items()},context=4096,temperature=0,
-              max_tokens=768,seed=45,created=time.time())
+              created=time.time(),**settings)
+    if previous:
+        info['previous_code'] = old['code']
     save(root/'run.json',info)
     print(name,info['code'][:10],'两份业务快照就绪',flush=True)
 
 
 def manifest(root):
+    if (root/'run.json').is_symlink():
+        raise ValueError('评测记录不能是链接')
     meta=json.loads((root/'run.json').read_text())
     if (meta['snapshots']!=snapshot(root)
         or meta['exam']!=hashlib.sha256(data.checked('exam.tsv').encode()).hexdigest()
@@ -295,8 +336,11 @@ if __name__=='__main__':
     parser.add_argument('name')
     parser.add_argument('stage',choices=('prepare','retrieval','model'))
     parser.add_argument('size',nargs='?',default='14',choices=SIZES)
+    parser.add_argument('--from-run',help='建库时逐字节复用前一轮冻结的虚构快照，须用全新目录')
     args=parser.parse_args()
     if args.stage=='prepare':
-        create(args.name)
+        create(args.name,args.from_run)
+    elif args.from_run:
+        parser.error('--from-run 仅用于 prepare')
     else:
         run(folder(args.name),args.size,args.stage)

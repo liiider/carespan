@@ -121,3 +121,43 @@ class Scoring(unittest.TestCase):
         del current['X1']['alternate']
         with self.assertRaises(ValueError):
             transition(previous, current)
+
+    def test_replays_reuse_only_the_two_exact_closed_database_images(self):
+        from contextlib import closing
+        from unittest.mock import patch
+        import sqlite3
+        import qa_exam
+        from qa_progress import CONDITIONS
+
+        def fixture(root):
+            for name in ('qa-pending.sqlite3', 'qa-finished.sqlite3'):
+                with closing(sqlite3.connect(root/name)) as db, db:
+                    db.execute('CREATE TABLE example(label TEXT)')
+                    db.execute('INSERT INTO example VALUES (?)', (name,))
+            return dict(T=dict(program='a-unique-plan', ref='a-unique-document'))
+
+        with patch.object(qa_exam, 'RESULTS', self.p.root), patch.object(qa_exam.data, 'prepare', fixture), \
+                patch.object(qa_exam.data, 'checked', lambda _: '演练材料'), \
+                patch.object(qa_exam, 'version', return_value='practice'), patch('builtins.print'):
+            qa_exam.create('qa-first')
+            source = qa_exam.folder('qa-first')
+            original = qa_exam.manifest(source)
+            save(source/'rows'/'ignored.json', dict(ok=True))
+            save(source/'other.json', dict(ignored=True))
+            qa_exam.create('qa-next', 'qa-first')
+            target = qa_exam.folder('qa-next')
+            replay = qa_exam.manifest(target)
+            for key in CONDITIONS:
+                self.assertEqual(replay[key], original[key])
+            self.assertFalse(list((target/'rows').iterdir()))
+            self.assertFalse((target/'other.json').exists())
+            self.assertEqual([p.stat().st_mode & 0o777 for p in qa_exam.snapshots(target)], [0o600, 0o600])
+            with self.assertRaises(FileExistsError):
+                qa_exam.create('qa-next', 'qa-first')
+            (source/'qa-finished.sqlite3-wal').write_bytes(b'pending')
+            with self.assertRaises(ValueError):
+                qa_exam.create('qa-not-closed', 'qa-first')
+            self.assertFalse(qa_exam.folder('qa-not-closed').exists())
+            (target/'qa-finished.sqlite3').write_bytes(b'invalid')
+            with self.assertRaises(ValueError):
+                qa_exam.create('qa-changed', 'qa-next')

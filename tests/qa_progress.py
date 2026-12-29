@@ -41,7 +41,8 @@ def retrieval(proof):
                                 for pairs in details.values()]] for key in next(iter(details.values()))])])
 
 
-CONDITIONS = ('exam', 'materials', 'limits', 'business_day', 'seed', 'context', 'temperature', 'max_tokens', 'ids')
+CONDITIONS = ('exam', 'materials', 'limits', 'business_day', 'seed', 'context', 'temperature',
+              'max_tokens', 'ids', 'snapshots')
 
 
 def transition(before, after):
