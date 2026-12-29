@@ -48,6 +48,29 @@ def missing_list(view):
     return not view['patient'] and bool(re.search('材料|资料|清单|原件|带哪些|带什么|准备什么|带啥', original))
 
 
+# 仅有表达偏好时，由模型读原话、写医生摘要并选择核对方向。不能生成清单或联系承诺。
+CHECKS = {
+    '核实清单': ('已收到您的问题。具体需要准备哪些材料，还需医生核实。', '核对这次需要准备的材料。'),
+    '确认适用范围': ('已收到您的问题。哪些材料要求适用于您，还需医生核对。', '核对本次材料要求的适用范围。')
+}
+
+
+def check_only(view, cfg):
+    return bool(cfg.get('provider') == 'local' and cfg.get('deployment_mode') == 'private'
+                and not view['question'] and not view['conflict'] and not view.get('file_format')
+                and missing_list(view) and all(x['category'] == 'preference' for x in view['knowledge'])
+                and not any(x['kind'] == 'literature' for x in view['sources']))
+
+
+def checked_response(raw):
+    import json
+    data = json.loads(raw)
+    require(isinstance(data, dict) and set(data) == {'summary', 'check'}
+            and isinstance(data['check'], str) and data['check'] in CHECKS, '材料核对方向不可用')
+    reply, plan = CHECKS[data['check']]
+    return j(dict(summary=data['summary'], reply=reply, plan=plan))
+
+
 def check_missing_list(text):
     # “关于需携带的材料，具体要求仍待核实”只陈述了缺口，不等于“请携带材料”。
     text = re.sub(r'关于(?:复查|复诊|就诊)?(?:需要|需)(?:准备|携带|提供|上传)的(?:材料|资料|清单)'

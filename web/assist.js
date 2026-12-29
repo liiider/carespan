@@ -92,6 +92,7 @@ function viewDraft(d) {
     ${d.stale ? `<p class="needs-check">${d.discarded ? '已放弃，保留当时依据。' : '病程、知识或管理状态已变化。仅供回查，请重新起草。'}</p>` : ''}
     <div class="draft-summary"><strong>${d.mode === 'private' ? 'AI 摘要 · 待核对' : '记录摘要'}</strong><p class="prose">${esc(d.summary)}</p></div>
     ${d.conflict ? '<p class="needs-check">专业资料有不同说明，请并列核对后再编辑。</p>' : ''}
+    ${d.metrics?.check_only ? '<p class="needs-check">暂无适用的患者清单。AI 整理了摘要并选择核对方向，回复与下次随访先填入核对提示。</p>' : ''}
     ${sourceList(d)}
     <div class="reply-block stack">
       ${area('患者回复草稿', 'reply', d.reply, 'rows="4" required maxlength="4000" ' + disabled('reply'))}

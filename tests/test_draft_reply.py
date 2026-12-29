@@ -212,6 +212,30 @@ class DraftReply(unittest.TestCase):
         for text in ('您测得 999 吗？', '数值为200。', '请核对读数：7', '后一次已订正为 9。', '读数分别为6.1、999。'):
             self.assertEqual(self.generate(view, text, eid=2)[0]['mode'], 'records')
 
+    def test_no_list_and_only_tone_cannot_author_material_requirements(self):
+        view = context.collect(self.doc, 1, 2)
+        view['knowledge'] = [x for x in view['knowledge'] if x['category'] == 'preference']
+        view['patient'] = []
+        view['sources'] = [x for x in view['sources'] if x['kind'] not in ('literature', 'personal')]
+        view['facts']['本次待办']['患者转交原话'] = '别家提交的材料如何准备？'
+        def check(data):
+            with patch.object(model, 'complete', return_value=(j(data),self.meta)) as fn:
+                output = context.generate(self.doc, 1, view, LOCAL)
+            self.assertEqual(fn.call_args.kwargs['cfg']['_format']['json_schema']['name'], 'draft_check')
+            return output
+        for action, (reply, plan) in draft_reply.CHECKS.items():
+            result = check(dict(summary='需要核实适用要求。', check=action))
+            self.assertEqual((result['mode'], result['reply'], result['plan']), ('private', reply, plan))
+            self.assertTrue(result['metrics']['check_only'])
+        for extra in ({'check': '自定要求'}, {'check': 1}, {'check':'核实清单','reply':'请带报告。'},
+                      {'reply': '已收到。', 'plan': '其他计划'}):
+            result = check(dict(summary='待核实。', **extra))
+            self.assertEqual(result['mode'], 'records')
+            self.assertNotIn('请带报告', result['reply'])
+        self.assertFalse(draft_reply.check_only(dict(view, question=QUESTION), LOCAL))
+        self.assertFalse(draft_reply.check_only(dict(view, patient=[{}]), LOCAL))
+        self.assertFalse(draft_reply.check_only(dict(view, conflict=True), LOCAL))
+
     def test_opening_deduplicates_only_identical_receipt_meanings(self):
         view = context.collect(self.doc, 1, 1, QUESTION)
         for message in ['已收到您提交的 1 份报告。', '您好，已收到您提交的报告。', '您好！我们已经收到您的报告。']:

@@ -99,6 +99,11 @@ run(async ({ d, p, browser }) => {
   assert.ok(excluded.skipped.some(x=>x.reason.includes('例外')))
   assert.doesNotMatch(excluded.reply+'\n'+excluded.plan,/身份证|处方|病历本|医保卡|重新上传|必须带|无需再提交/)
   assert.match(excluded.reply,/核实|核对|确认|待查|还需要|尚不明确|暂时无法/)
+  if (local) {
+    assert.equal(excluded.metrics.check_only,true)
+    await pane.getByText(/暂无适用的患者清单/).waitFor()
+    assert.match(excluded.summary,/复查|材料|外院|医院|检查/)
+  }
   await snap(d,'04-外院排除',[1350,320],pane)
   console.log('✓ 仅本次、去除个案信息、放弃、暂存后保存反馈、继续审核、两次点击复用、新患者与例外')
 })
