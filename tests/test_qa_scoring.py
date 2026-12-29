@@ -95,3 +95,29 @@ class Scoring(unittest.TestCase):
         del data['G2']['alternate']
         self.assertFalse(complete(data))
         self.assertFalse(meets(data))
+
+    def test_paired_regressions_and_changed_source_cannot_hide_in_an_average(self):
+        from qa_progress import CONDITIONS, compare, transition
+        from types import SimpleNamespace
+        previous = {k+str(i): {v: dict(ok=i>0) for v in ('question', 'alternate')}
+                    for k in 'FRXG' for i in range(10)}
+        current = deepcopy(previous)
+        current['F0']['question']['ok'] = current['F0']['alternate']['ok'] = True
+        current['R4']['alternate']['ok'] = False
+        change = transition(previous, current)
+        self.assertEqual(change['F0'], (False, True))
+        self.assertEqual(change['R4'], (True, False))
+        self.assertEqual(change['G5'], (True, True))
+        info = dict.fromkeys(CONDITIONS, 'fixed')
+        before = SimpleNamespace(info=dict(info, code='abc'), result=lambda size: previous)
+        after = SimpleNamespace(info=dict(info, code='xyz'), result=lambda size: current)
+        report = compare(before, after, ['14'])
+        self.assertIn('| 合计 | 36/40 | 36/40 | 35 | 1 | 1 | 3 |', report)
+        for key in CONDITIONS:
+            after.info[key] = 'changed'
+            with self.assertRaises(ValueError):
+                compare(before, after, ['14'])
+            after.info[key] = info[key]
+        del current['X1']['alternate']
+        with self.assertRaises(ValueError):
+            transition(previous, current)
