@@ -70,14 +70,22 @@ def terms(s):
                 yield word[i:i + 2]
 
 
-def index_text(c, kind, ref, ver, title, place, body):
-    c.execute('DELETE FROM chunks WHERE kind=? AND ref=? AND version=? AND place=?', (kind, ref, ver, place))
+def index_parts(body):
+    """定位用的 FTS 投影。回答时仍从完整源文档取原文。"""
     for start in range(0, len(body), 380):
         part = body[start:start + 440].strip()
-        if not part:
-            continue
-        c.execute('INSERT INTO chunks VALUES(?,?,?,?,?,?,?)',
-                  (' '.join(terms(title + ' ' + part)), kind, ref, ver, title, place, part))
+        if part:
+            yield part
+
+
+def index_tokens(title, part):
+    return ' '.join(terms(title + ' ' + part))
+
+
+def index_text(c, kind, ref, ver, title, place, body):
+    c.execute('DELETE FROM chunks WHERE kind=? AND ref=? AND version=? AND place=?', (kind, ref, ver, place))
+    c.executemany('INSERT INTO chunks VALUES(?,?,?,?,?,?,?)',
+                  ((index_tokens(title, part), kind, ref, ver, title, place, part) for part in index_parts(body)))
 
 
 def search(c, question, kinds, limit=4, scope=''):
