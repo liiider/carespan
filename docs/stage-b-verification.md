@@ -10,9 +10,9 @@
 | --- | --- |
 | Python 全量 | 92 项通过，含 9 项新增测试。0 失败、0 错误、0 跳过 |
 | Chromium 全量 | `loop`、`m1`、`m05`、`m0`、`views`、`management`、`browser` 七组通过，命令退出码 0 |
-| 阶段 B | [27 项视口检查](../output/playwright/stage-b/checks.json)，320、390、1024、1350 px 均覆盖，0 溢出、0 未预期页面错误、0 控制台警告 |
+| 阶段 B | 27 项视口检查（本机 `output/playwright/stage-b/checks.json`），320、390、1024、1350 px 均覆盖，0 溢出、0 未预期页面错误、0 控制台警告 |
 | 既有检查 | M1 49 项视口检查，M0.5 九种宽度，M0 三处各八种宽度，共用页面 152 项检查均通过 |
-| 文件 | 新截图在 [stage-b](../output/playwright/stage-b/) 中，已由 Git 忽略。存量库、配置、原件和聊天记录均不进入 Git |
+| 文件 | 新截图在 stage-b（本机 `output/playwright/stage-b/`） 中，已由 Git 忽略。存量库、配置、原件和聊天记录均不进入 Git |
 
 全量运行输出中的新库名为 `qa-loop-3ohl5_hl`。各套件在结束时清理自己的临时工作库，截图不依赖工作库。脚本在测试中分别核对登录前的 401、已失效任务的 410 和主动注入的断网请求。上述预期结果与运行异常分开统计。
 
@@ -43,18 +43,20 @@
 
 ## 截图清单
 
+历史截图仅保存在本机。表内列出当时核对的宽度，当前版本可运行 [浏览器脚本](../tests/run_browser.py) 的 `loop` 组复测。
+
 | 页面 | 截图 |
 | --- | --- |
-| 01 核验入组 | [1024 px](../output/playwright/stage-b/01-核验入组-1024.png) |
-| 02 发起随访 | [320 px](../output/playwright/stage-b/02-发起随访-320.png) · [1024 px](../output/playwright/stage-b/02-发起随访-1024.png) · [1350 px](../output/playwright/stage-b/02-发起随访-1350.png) |
-| 03 填写随访 | [320 px](../output/playwright/stage-b/03-填写随访-320.png) · [390 px](../output/playwright/stage-b/03-填写随访-390.png) |
-| 04 提交成功 | [390 px](../output/playwright/stage-b/04-提交成功-390.png) |
-| 05 链接失效 | [320 px](../output/playwright/stage-b/05-链接失效-320.png) · [390 px](../output/playwright/stage-b/05-链接失效-390.png) |
-| 06 今日工作台 | [320 px](../output/playwright/stage-b/06-今日工作台-320.png) · [390 px](../output/playwright/stage-b/06-今日工作台-390.png) · [1024 px](../output/playwright/stage-b/06-今日工作台-1024.png) · [1350 px](../output/playwright/stage-b/06-今日工作台-1350.png) |
-| 07 待办详情 | [320 px](../output/playwright/stage-b/07-待办详情-320.png) · [390 px](../output/playwright/stage-b/07-待办详情-390.png) · [1024 px](../output/playwright/stage-b/07-待办详情-1024.png) · [1350 px](../output/playwright/stage-b/07-待办详情-1350.png) |
-| 08 处理记录 | [1024 px](../output/playwright/stage-b/08-处理记录-1024.png) · [1350 px](../output/playwright/stage-b/08-处理记录-1350.png) |
-| 09 咨询回执 | [320 px](../output/playwright/stage-b/09-咨询回执-320.png) · [390 px](../output/playwright/stage-b/09-咨询回执-390.png) |
-| 10 咨询问答 | [390 px](../output/playwright/stage-b/10-咨询问答-390.png) |
-| 11 转交确认 | [320 px](../output/playwright/stage-b/11-转交确认-320.png) · [390 px](../output/playwright/stage-b/11-转交确认-390.png) |
-| 12 转交待办 | [1024 px](../output/playwright/stage-b/12-转交待办-1024.png) |
-| 13 长期病程 | [390 px](../output/playwright/stage-b/13-长期病程-390.png) · [1350 px](../output/playwright/stage-b/13-长期病程-1350.png) |
+| 01 核验入组 | 1024 px |
+| 02 发起随访 | 320 px · 1024 px · 1350 px |
+| 03 填写随访 | 320 px · 390 px |
+| 04 提交成功 | 390 px |
+| 05 链接失效 | 320 px · 390 px |
+| 06 今日工作台 | 320 px · 390 px · 1024 px · 1350 px |
+| 07 待办详情 | 320 px · 390 px · 1024 px · 1350 px |
+| 08 处理记录 | 1024 px · 1350 px |
+| 09 咨询回执 | 320 px · 390 px |
+| 10 咨询问答 | 390 px |
+| 11 转交确认 | 320 px · 390 px |
+| 12 转交待办 | 1024 px |
+| 13 长期病程 | 390 px · 1350 px |

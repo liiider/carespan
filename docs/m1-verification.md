@@ -27,14 +27,14 @@
 
 ## 本机证据
 
-[截图目录](../output/playwright/stage-a/) 共 83 张，另有 [M1 版面记录](../output/playwright/stage-a/m1/checks.json) 和 [通用版面记录](../output/playwright/stage-a/views/版面检查.json)。截图与检查记录仅保存在本机，已排除在 Git 之外。
+截图目录（本机 `output/playwright/stage-a/`） 共 83 张，另有 M1 版面记录（本机 `output/playwright/stage-a/m1/checks.json`） 和 通用版面记录（本机 `output/playwright/stage-a/views/版面检查.json`）。截图与检查记录仅保存在本机，已排除在 Git 之外。
 
 | 页面 | 截图 |
 | --- | --- |
-| 登录与工作台 | [登录](../output/playwright/stage-a/views/d-login.png) · [1024 px 任务行](../output/playwright/stage-a/m05/工作台1024.png) · [1350 px 待确认申请](../output/playwright/stage-a/m1/工作台-1350.png) |
-| 邀请与核验 | [建档](../output/playwright/stage-a/m1/建档-390.png) · [核对码](../output/playwright/stage-a/m1/等待核验-390.png) · [入组](../output/playwright/stage-a/m1/核验建档-1024.png) · [关联档案](../output/playwright/stage-a/m1/关联已有档案-1024.png) |
-| 咨询与换绑 | [未绑定](../output/playwright/stage-a/m1/默认咨询入口-390.png) · [咨询](../output/playwright/stage-a/m1/固定咨询-390.png) · [项目切换](../output/playwright/stage-a/m1/切换项目-320.png) · [换绑](../output/playwright/stage-a/m1/核验换绑-320.png) · [失效邀请](../output/playwright/stage-a/m1/失效邀请-320.png) |
-| 设置 | [公开信息](../output/playwright/stage-a/m1/公开信息-320.png) · [模型服务](../output/playwright/stage-a/m1/模型设置-1350.png) |
+| 登录与工作台 | 登录 · 1024 px 任务行 · 1350 px 待确认申请 |
+| 邀请与核验 | 建档 · 核对码 · 入组 · 关联档案 |
+| 咨询与换绑 | 未绑定 · 咨询 · 项目切换 · 换绑 · 失效邀请 |
+| 设置 | 公开信息 · 模型服务 |
 
 ## 复跑与回退
 
