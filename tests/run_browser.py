@@ -17,11 +17,12 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('files', 'formats', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('files', 'formats', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
-          'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
+          'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
+          'files': 'blank', 'formats': 'blank'}
 
 
 def mock_answer(messages, write, cfg):
@@ -68,9 +69,16 @@ def mock_answer(messages, write, cfg):
     return reply, {'model': cfg['model'], 'end': 'stop'}
 
 
-def run(name, output):
+def run(name, output, *, local=None):
     with tempfile.TemporaryDirectory(prefix='qa-' + name + '-') as folder:
         path = Path(folder) / (Path(folder).name + '.sqlite3')
+        if name == 'formats':
+            import parse_jobs
+            py, models = parse_jobs.runtime()
+            if not py.is_file() or not models.is_dir() or os.environ.get('CARESPAN_DISABLE_PARSER') == '1':
+                print('跳过 formats，需要本机独立 Docling 服务及离线权重', flush=True)
+                return
+            subprocess.run([str(py), '-IB', str(ROOT / 'tests/docling_samples.py'), folder], check=True, timeout=30)
         if name == 'demo':
             import qa_demo
             patients = qa_demo.create(path)
@@ -80,22 +88,36 @@ def run(name, output):
             from year_sample import populate_year
             populate_year(path)
         provider = None if name == 'm1' or name in OFFLINE else {'model': 'qa-m0-mock'}
+        if local:
+            assert name == 'files' and provider is None and local['provider'] == 'local'
+            model.save_settings(local, path, 'private')
         with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop', *DIGITAL)) as server:
             print(name, path.stem, flush=True)
             worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
             worker.start()
             try:
-                artifacts = ROOT / 'output/playwright/ux-polish' if name == 'loop' else output / name
+                artifacts = ROOT / 'output/playwright/ux-polish' if name == 'loop' else (output or ROOT) / name
                 if name in DIGITAL:
                     artifacts = ROOT / 'output/playwright/digital' / name
+                if local:
+                    artifacts = artifacts.with_name(name+'-local')
                 script = 'e2e_loop' if name == 'loop' else name
                 env = dict(os.environ, TEST_PORT=str(server.server_port), ARTIFACTS=str(artifacts),
                            CARESPAN_CATALOG=str(CATALOG_ROOT))
+                env['QA_LOCAL'] = '1' if local else ''
+                if name == 'formats':
+                    env['QA_FILES'] = folder
                 if name == 'demo':
                     env['TEST_INVITES'] = j([p['path'] for p in patients])
                 with app.patient_site(server, 0 if name in ('site', 'demo') else None) as site:
                     env['TEST_PATIENT_PORT'] = str(site.server_port) if site else ''
                     subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
+                if name in ('files', 'formats'):
+                    from catalog import connect, scalar
+                    from contextlib import closing
+                    with closing(connect(path)) as c:
+                        assert all(scalar(c, 'SELECT count(*) FROM ' + table) == 0
+                                   for table in ('member','enrollment','program','task','todo','message'))
             finally:
                 server.shutdown()
                 worker.join()

@@ -95,16 +95,17 @@ def sections(pages):
     path = []
     for page in pages:
         blocks, content, fence = [], [], None
-        start = 1
+        start, offset, position = 1, 0, 0
 
         def flush():
             body = '\n'.join(content).strip()
             if body:
                 result.append(dict(id=len(result)+1, page=page['page'], path=' / '.join(x[1] for x in path),
-                                   paragraph=start, body=body))
+                                   paragraph=start, offset=offset, body=body))
             content.clear()
 
-        for line in page['body'].splitlines():
+        for original_line in page['body'].splitlines(keepends=True):
+            line = original_line.rstrip('\r\n')
             if line.lstrip().startswith(('~~~', chr(96)*3)):
                 mark = line.lstrip()[:3]
                 fence = None if mark == fence else fence or mark
@@ -114,9 +115,11 @@ def sections(pages):
                 level = len(h[1]) if h[1] else (2 if '节' in h[3] else 1)
                 path = [x for x in path if x[0] < level] + [(level, (h[2] or h[3]).strip())]
                 start = len(blocks)+1
+                offset = position
             if line.strip() and (not content or not content[-1].strip()):
                 blocks.append(line)
             content.append(line)
+            position += len(original_line.encode('utf-16-le')) // 2
         flush()
     return result
 
@@ -128,7 +131,7 @@ def describe(s, a, d):
     ver = integer(d.get('version', f['current'] or f['head']))
     v = version_info(c, ref, ver)
     values = version_pages(c, ref, ver)
-    outline = [{k: x[k] for k in ('page', 'path', 'id', 'paragraph')} for x in sections(values)]
+    outline = [{k: x[k] for k in ('page', 'path', 'id', 'paragraph', 'offset')} for x in sections(values)]
     q = text(d.get('q', ''), '搜索', 200, True).casefold()
     matches = [p['page'] for p in values if q and q in p['body'].casefold()]
     versions = rows(c, f'SELECT {META} FROM kb_version WHERE ref=? ORDER BY version DESC', ref)
@@ -158,7 +161,7 @@ def describe(s, a, d):
 
 def metadata(v, pages):
     size = v['size'] / 1024
-    return dict(size=f'{size / 1024:.1f} MB' if size >= 1024 else f'{size:.0f} KB',
+    return dict(size=f'{size / 1024:.1f} MB' if size >= 1024 else f'{size:.0f} KB' if size >= 1 else f"{v['size']} B",
                 chars=sum(len(x['body']) for x in pages), count=len(pages), empty=len(json.loads(v['missing'])))
 
 

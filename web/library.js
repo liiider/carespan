@@ -20,7 +20,6 @@ import {
   close,
   values,
   foot,
-  fileData,
   url,
   format,
   options,
@@ -29,10 +28,14 @@ import {
   later,
   searchBox,
 } from './ui.js'
+import {
+  address, bindDrop, changes, documentBody, documentForm, dropZone, filePath, fileTag,
+  originalText, overview, watchFile,
+} from './bookcase.js'
 import { answers } from './patient-forms.js'
 import { personalView } from './knowledge.js'
 const labels = {
-  literature: ['文献指南', '份文档', '搜索标题或正文', '上传文档'],
+  literature: ['文件', '份文档', '搜索标题或正文', '上传文档'],
   scale: ['量表库', '个量表', '搜索名称或代码', '新建量表'],
   article: ['患教文章', '篇文章', '搜索标题、摘要或正文', '新建文章'],
 }
@@ -43,7 +46,7 @@ let selected,
   category = '',
   iteration = 0
 const base = (kind) => 'knowledge/' + kind
-const tag = (a) =>
+const tag = (a) => a.kind === 'literature' ? fileTag(a) :
   badge(
     a.kind === 'scale' && a.state === '启用' ? 'v' + a.current : a.state,
     ['已就绪', '启用', '已发布'].includes(a.state) ? 'good' : a.state === '解析失败' ? 'bad' : '',
@@ -52,7 +55,7 @@ function metadata(a) {
   if (a.kind === 'scale') return `${a.category} · ${a.meta.count} 题 · ${a.summary} · v1 起 ${a.current} 版`
   if (a.kind === 'article')
     return `${a.category} · ${a.current ? 'v' + a.current : '草稿'} · 更新 ${a.changed}`
-  return `${a.category} · ${a.meta.size}${a.meta.chars ? ' · ' + a.meta.chars + ' 字' : ''} · 上传 ${a.changed}`
+  return `v${a.current || a.head}${a.head > a.current && a.current ? ' · 最新 v'+a.head : ''} · ${a.meta.size || ''}${a.meta.chars ? ' · ' + a.meta.chars + ' 字' : ''} · ${a.changed?.slice(0,10)}`
 }
 function card(a) {
   const symbol =
@@ -78,9 +81,15 @@ function grid(records) {
   $('#library-count').textContent = filtered.length + ' ' + labels[selected][1]
   $('#library-list').innerHTML = filtered.length
     ? `<div class="library-grid">${filtered.map(card).join('')}</div>`
-    : empty(query ? '没有匹配的结果' : '暂无内容')
+    : query ? empty('没有匹配的结果') : selected === 'literature' ? '' : empty('暂无内容')
 }
 function results() {
+  if (selected === 'literature') {
+    const count = items.filter(x => x.kind === selected).length
+    return `<div class="catalog library-catalog bookcase">${overview(count)}
+      <div class="file-toolbar">${searchBox('kb-search', '搜索文件名、标题或正文', query)}</div>
+      ${dropZone(!count)}<div id="library-list"></div></div>`
+  }
   const [title, , placeholder, newLabel] = labels[selected]
   const fields = [...new Set(items.filter((x) => x.kind === 'article').map((x) => x.category))]
   return `<div class="catalog library-catalog"><div class="catalog-head"><div><h1>${title}</h1></div><span id="library-count"></span></div>
@@ -99,19 +108,6 @@ function detailActions(a) {
     ? `<a class="btn" href="#knowledge/personal/from-${esc(a.ref)}/${a.page?.page || 1}">整理为知识</a>` : ''
   const act = (key, label, main = false) =>
     button('asset-state', label, 'btn' + (main ? ' primary' : ''), `data-state="${key}"`)
-  if (a.kind === 'literature')
-    return (
-      collect + (a.filename
-        ? `<a href="${url('original', { ref: a.ref })}" class="btn primary">${icon('download', 16)}下载原文件</a>`
-        : '') +
-      button(
-        'asset-state',
-        '重新解析',
-        'btn',
-        a.uploaded ? 'data-state="retry"' : 'disabled title="请上传文件后重新解析"',
-      ) +
-      act('delete', '删除')
-    )
   if (a.kind === 'scale')
     return (
       button('trial', '测试') +
@@ -125,14 +121,19 @@ function detailActions(a) {
 }
 function pageContent(a) {
   const n = a.page.page
+  if (a.category === 'DOCX') {
+    return `<section class="card"><h3>原文 · 按标题与段落定位</h3>
+      <div class="prose space document-text">${originalText(a)}</div></section>`
+  }
+  const unit = a.category === 'PPTX' ? '张幻灯片' : '页'
   const jump = (i, l, disabled) =>
     button('page-jump', l, 'btn small', `data-page="${i}" ${disabled ? 'disabled' : ''}`)
   return `<section class="card">
- <form id="page-jumper" class="row"><strong>${a.meta.count} 页</strong>
+ <form id="page-jumper" class="row"><strong>${a.meta.count} ${unit}</strong>
  ${jump(n - 1, '上一页', n === 1)}<input type="number" name="page" min="1" max="${a.meta.count}" value="${n}" aria-label="跳转页码" required><button class="btn small">跳转</button>${jump(n + 1, '下一页', n >= a.meta.count)}</form>
  ${a.matches.length ? `<div class="row space">匹配页区 ${a.matches.map((v) => jump(v, v, n === v)).join('')}</div>` : ''}
- <h3 class="space">第 ${n} 页</h3>
- <div class="prose space document-text">${esc(a.page.body) || empty('此页区没有正文。')}</div></section>`
+ <h3 class="space">第 ${n} ${unit}</h3>
+ <div class="prose space document-text">${originalText(a)}</div></section>`
 }
 function scaleContent(a) {
   const v = a.versions[0],
@@ -161,20 +162,12 @@ function articleBody(v) {
     .join('')
 }
 function detail(a) {
-  const meta =
-    a.kind === 'literature'
-      ? metadata(a) +
-        (a.meta.count ? ' · ' + a.meta.count + ' 页区' : '') +
-        (a.meta.pdf_pages ? ' · 原件 ' + a.meta.pdf_pages + ' 页' : '')
-      : metadata(a)
+  if (a.kind === 'literature') return documentBody(a, pageContent)
+  const meta = metadata(a)
   return `<section class="card"><div class="between"><div class="row">${tag(a)}<h2>${esc(a.title)}</h2></div><div class="actions">${detailActions(a)}</div></div>
  <p class="muted mt8">${esc(meta)}</p>${a.kind === 'article' ? `<p class="prose mt8">${esc(a.summary)}</p>` : ''}</section>
  ${
-   a.kind === 'literature'
-     ? a.page
-       ? pageContent(a)
-       : `<div class="card"><h3 class="danger">解析失败</h3><p class="muted mt8">${a.uploaded ? '未取得可用文本层，请检查 PDF 或上传 UTF-8 文本。' : '没有可下载的文件或正文。'}</p></div>`
-     : a.kind === 'scale'
+a.kind === 'scale'
        ? scaleContent(a)
        : `${a.draft ? '<div class="card muted">已保存未发布的草稿，点击编辑继续。</div>' : ''}
  <article class="card prose">${articleBody(a.versions[0])}</article>
@@ -182,6 +175,11 @@ function detail(a) {
  }`
 }
 export async function knowledgeView(type, ref, page, current, frame) {
+  if (type === 'history') {
+    items = await get('library')
+    if (current()) return changes(current, frame, tabStrip('literature'))
+    return
+  }
   if (type === 'personal') {
     const all = await get('library')
     if (!current()) return
@@ -193,12 +191,14 @@ export async function knowledgeView(type, ref, page, current, frame) {
     query = ''
     category = ''
   }
+  const location = kind === 'literature' ? address(page) : { page }
   const [list, entry] = await Promise.all([
     get('library'),
-    ref ? get('asset', { ref, page, q: query }) : null,
+    ref ? get('asset', { ref, ...location, q: query }) : null,
   ])
   if (!current()) return
   items = list
+  if (entry) entry.section = location.section
   asset = entry
   selected = kind
   frame(
@@ -206,9 +206,27 @@ export async function knowledgeView(type, ref, page, current, frame) {
     `${tabStrip(kind)}${entry ? detailHeader(base(kind), entry.title, '返回列表') + `<div class="detail-body"><div class="detail-inner">${detail(entry)}</div></div>` : `<div class="scroll-pane">${results()}</div>`}`,
     'knowledge',
   )
-  if (entry) return
+  if (entry) {
+    if (entry.kind === 'literature') watchFile(entry,current)
+    return
+  }
+  bindDrop()
   await search()
   if (!current()) return
+  if (kind === 'literature') {
+    const monitor = later(async () => {
+      if (!current()) return
+      const latest = await get('library')
+      if (!current()) return
+      items = latest
+      await search()
+      watch()
+    })
+    const watch = () => {
+      if (items.some(a => ['排队中','解析中'].includes(a.parse_state))) setTimeout(monitor, 1500)
+    }
+    watch()
+  }
   $('#kb-search').oninput = later(async (e) => {
     query = e.target.value
     await search()
@@ -219,8 +237,8 @@ export async function knowledgeView(type, ref, page, current, frame) {
       await search()
     })
 }
-actions['page-jump'] = (b) => go(base(selected) + '/' + asset.ref + '/' + b.dataset.page)
-forms['page-jumper'] = (f) => go(base(selected) + '/' + asset.ref + '/' + values(f).page)
+actions['page-jump'] = (b) => go(filePath(asset.ref, b.dataset.page, asset.version))
+forms['page-jumper'] = (f) => go(filePath(asset.ref, values(f).page, asset.version))
 
 function articleForm(a) {
   const first = a?.versions?.[0]
@@ -247,21 +265,6 @@ forms['article-form'] = async (f, b) => {
   go(base('article') + '/' + result.ref)
   toast(result.state === '草稿' ? '已保存草稿' : '已发布')
 }
-function documentForm() {
-  modal(
-    '上传文档',
-    `<form id="library-file" class="stack"><p class="muted">请确认已获资料使用授权。</p>
- ${field('文档标题', 'title', '', 'placeholder="留空使用文件名"')}
- <label class="field"><span>PDF 或 UTF-8 文本，最大 20 MB</span><input name="file" type="file" accept=".pdf,.txt" required></label>
- ${foot('上传文档')}</form>`,
-  )
-}
-forms['library-file'] = async (f) => {
-  const data = await fileData(f.elements.file.files[0])
-  const r = await post('asset-upload', { title: f.elements.title.value, ...data })
-  close()
-  go(base('literature') + '/' + r.ref)
-}
 actions['new-asset'] = () =>
   selected === 'article' ? articleForm() : selected === 'scale' ? scaleForm() : documentForm()
 actions['edit-asset'] = () => (selected === 'article' ? articleForm(asset) : scaleForm(asset))
@@ -276,9 +279,16 @@ actions['asset-state'] = (b) => {
     delete: ['删除文档', '删除文档与索引？此操作不可恢复。'],
     retry: ['重新解析', '重新解析将替换现有索引。'],
   }
+  const file = selected === 'literature'
+  if (file) {
+    details.disable = ['停用文件', '文件将退出新回答，已引用它的知识和说明需重新审核。历史版本保留。']
+    details.enable = ['恢复查阅', '恢复原文查阅。依赖此文件的知识和患者说明仍需重新审核。']
+    details.retry = ['重新解析', '有变动将保留新旧版本。已引用的经验和患者说明需重新审核。']
+  }
+  const stamp = file ? { head:asset.head, revision:asset.revision } : {}
   const [title, description] = details[action]
   confirmAction(title, asset.title + '\n' + description, async () => {
-    const result = await post('asset-state', { ref, action })
+    const result = await post('asset-state', { ref, action, ...stamp })
     if (result.deleted) go(base(selected))
     else await state.render()
   })

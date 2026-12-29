@@ -31,6 +31,7 @@ import consulting
 import followup
 import inbox
 import library
+import bookcase
 import parse_jobs
 import knowledge
 import gateway
@@ -81,6 +82,7 @@ READ = {
     'thread': chat.thread,
     'library': library.listing,
     'asset': library.detail,
+    'file-history': bookcase.history,
     'knowledge': knowledge.listing,
     'knowledge-detail': knowledge.detail,
 }
@@ -349,6 +351,15 @@ class Handler(BaseHTTPRequestHandler):
                 return chat.respond(s, data, self.emit, engine=partial(
                                     gateway.answer, cfg=cfg, allow_records=s.doctor and not self.server.legacy_qa),
                                     selector=partial(gateway.select, cfg=cfg))
+            if name == 'file-query':
+                require(post, '请提交问题', 405)
+                return self.send_json(bookcase.ask(s, data, self.server.provider))
+            if name == 'file-export':
+                require(not post, '下载请求无效', 405)
+                with c:
+                    c.execute('BEGIN')
+                    archive = bookcase.export(s, data)
+                return self.send_file(archive, '随桥知识库.zip')
             if name in ('original', 'attachment'):
                 require(not post, '下载请求无效', 405)
                 filename, source = library.get_original(s, data) if name == 'original' else care.download(s, data.get('id'))

@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -176,3 +177,44 @@ for op in (lambda: Path({str(marker)!r}).read_bytes(),
                              '</Relationships>')
         self.assertIn('外部资源', parse_jobs.parse('docx', buf.getvalue())['error'])
         workspace.check_database(self.c)
+
+    def test_interrupt_real_job_then_restart_in_a_fresh_queue(self):
+        py, models = parse_jobs.runtime()
+        if not py.is_file() or not models.is_dir() or os.environ.get('CARESPAN_DISABLE_PARSER') == '1':
+            self.skipTest('需安装独立 Docling 环境和离线权重')
+        from docling_samples import make_pdf
+        raw = make_pdf()
+        original = self.upload('中断演练.pdf', raw)
+        class Interrupted(Exception):
+            pass
+
+        work = []
+        def crash(cmd, input, timeout, **kw):
+            work.append(kw['cwd'])
+            with subprocess.Popen(cmd, stdin=subprocess.PIPE, **kw) as job:
+                job.stdin.write(input)
+                job.stdin.close()
+                time.sleep(0.3)
+                self.assertIsNone(job.poll())
+                job.terminate()
+                job.wait(5)
+            raise Interrupted()
+        with patch('parse_jobs.subprocess.run', crash), self.assertRaises(Interrupted):
+            parse_jobs.run_one(self.c)
+        self.assertFalse(Path(work[0]).exists())
+        self.assertEqual(library.detail(self.doc, original)['parse_state'], '解析中')
+        self.assertEqual(library.get_original(self.doc, original)[1], raw)
+        # 只前移本测试任务的租约，不需要测试机空等三分钟。
+        with self.c:
+            self.c.execute("UPDATE kb_job SET started='2001-01-01 10:00:00'")
+        queue = parse_jobs.Queue(self.path)
+        try:
+            queue.wake()
+            end = time.monotonic() + 155
+            while time.monotonic() < end and queue.worker:
+                time.sleep(.1)
+        finally:
+            queue.stop()
+        self.assertEqual(library.detail(self.doc, original)['parse_state'], '可查阅')
+        self.assertEqual(scalar(self.c,'SELECT count(*) FROM kb_version'), 1)
+        self.assertEqual(scalar(self.c,'SELECT count(*) FROM kb_job WHERE finished IS NOT NULL'), 1)

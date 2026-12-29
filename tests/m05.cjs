@@ -33,7 +33,7 @@ async function check(browser) {
   assert.equal(await p.locator('.history-head,.workbench select,[data-act=refresh-workbench]').count(), 0)
   await p.locator('[data-filter=today]').click()
   await p.locator('.workbench .follow-row').waitFor()
-  assert.deepEqual(await p.locator('.channel-btn').allTextContents(), ['工作台','患者管理','随访方案','知识与经验','医生助手'])
+  assert.deepEqual(await p.locator('.channel-btn').allTextContents(), ['工作台','患者管理','随访方案','我的知识库','医生助手'])
   assert.equal(await p.locator('.channel-btn[aria-current=page]').innerText(), '工作台')
   assert.equal(await p.locator('.follow-row').count(), 1)
   assert.match(await p.locator('.follow-row').innerText(), /LOCAL-DEMO-01/)

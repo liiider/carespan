@@ -11,7 +11,7 @@ const channels = [
   ['workbench', 'grid', '工作台'],
   ['people', 'people', '患者管理'],
   ['programs', 'tasks', '随访方案'],
-  ['knowledge', 'book', '知识与经验'],
+  ['knowledge', 'book', '我的知识库'],
   ['assistant', 'assistant', '医生助手'],
 ]
 let filter = 'all'

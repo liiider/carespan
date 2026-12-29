@@ -63,7 +63,7 @@ function useList() {
 }
 
 const cite = origin => origin
-  ? `<a class="link" href="#knowledge/${esc(origin.kind)}/${esc(origin.ref)}${origin.kind === 'literature' ? '/' + origin.page : ''}">${esc(origin.title)} · v${origin.version}${origin.kind === 'literature' ? ' · 第 ' + origin.page + ' 页区' : ''} ↗</a>`
+  ? `<a class="link" href="#knowledge/${esc(origin.kind)}/${esc(origin.ref)}${origin.kind === 'literature' ? '/' + origin.page + '-v' + origin.version : ''}">${esc(origin.title)} · v${origin.version}${origin.kind === 'literature' ? ' · 第 ' + origin.page + ' 页区' : ''} ↗</a>`
   : ''
 function originNote(origin) {
   return !origin ? '' : `<details class="source-note"><summary>核对原文 · ${esc(origin.title)}</summary>
