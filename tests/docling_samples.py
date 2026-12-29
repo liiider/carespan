@@ -5,7 +5,7 @@ import sys
 import zlib
 
 
-def make_pdf(mode='normal'):
+def make_pdf(mode='normal', page_lines=None):
     objects = []
 
     def add(value):
@@ -22,7 +22,7 @@ def make_pdf(mode='normal'):
     add('<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light '
         '/CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>')
     pages = []
-    for lines in [
+    for lines in page_lines or [
         [(57, 765, 22, '资料清点规则'), (58, 710, 15, '已交清晰材料无需重复上传。'),
          (58, 673, 15, '示例仅用于核对版式。'), (64, 595, 14, '项目'), (224, 595, 14, '数值'),
          (385, 595, 14, '单位'), (64, 546, 14, '虚构读数'), (224, 546, 14, '6.2'),
@@ -40,13 +40,13 @@ def make_pdf(mode='normal'):
         elif not pages or mode != 'blank':
             commands.extend(f'BT /F1 {size} Tf {x} {y} Td <{line.encode("utf-16-be").hex()}> Tj ET'
                             for x, y, size, line in lines)
-            if not pages:
+            if not pages and page_lines is None:
                 commands.extend(f'{x} 530 m {x} 630 l S' for x in (55, 215, 375, 535))
                 commands.extend(f'55 {y} m 535 {y} l S' for y in (530, 580, 630))
         content = stream('\n'.join(commands).encode())
         pages.append(add(f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] '
                          f'/Resources << /Font << /F1 {font} 0 R >> {extra} >> /Contents {content} 0 R >>'))
-    objects[1] = ('<< /Type /Pages /Kids ['+' '.join(f'{p} 0 R' for p in pages)+'] /Count 2 >>').encode()
+    objects[1] = ('<< /Type /Pages /Kids ['+' '.join(f'{p} 0 R' for p in pages)+f'] /Count {len(pages)} >>').encode()
     data = b'%PDF-1.4\n'
     index = '0000000000 65535 f \n'
     for n, obj in enumerate(objects, 1):
