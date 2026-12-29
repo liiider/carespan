@@ -62,15 +62,16 @@ export function projectTodos(items) {
 }
 
 const elapsed = n => n < 1 ? '刚刚' : n < 60 ? n + ' 分钟' : n < 1440 ? Math.floor(n / 60) + ' 小时' : Math.floor(n / 1440) + ' 天'
-const next = x => x.state === '已办结' ? '查看' : x.state === '待反馈' ? '反馈' : x.state === '待补充' ? '跟进' : '处理'
+const next = x => ({ 已办结: '查看', 待反馈: '反馈', 待补充: '跟进', 待办结: '办结' })[x.state] || '处理'
 export function todoRow(x) {
   const wait = x.resolved_at ? x.resolved_at.slice(5, 16) : elapsed(x.wait_minutes)
   return button('open-todo', `<span class="todo-person"><b>${esc(x.name)}</b><small>${esc(x.code)}</small></span>
     <span class="todo-project">${esc(x.program)}<small>入组 #${x.eid} · ${x.enrollment_state}</small></span>
     <span class="todo-source"><b>${esc(x.title)}</b>
       <small>${esc((x.question || x.summary).slice(0, 75))}${x.score != null ? ' · ' + x.score + ' 分' : ''}</small>
-      <span class="row">${x.reasons.map(r => badge(r, r === '测评提醒' ? 'bad' : '')).join('')}</span></span>
-    <span class="todo-wait">${wait}<small>${x.resolved_at ? '办结时间' : x.next_due && x.enrollment_state === '在管' ? x.next_due + (x.next_due <= state.today ? ' 应跟进' : ' 跟进') : x.created.slice(5, 16)}</small></span>
+      <span class="row">${x.reasons.map(r => badge(r, r === '测评提醒' ? 'bad' : '')).join('')}${x.reminder ? badge(x.reminder, 'warn') : ''}</span></span>
+    <span class="todo-wait">${wait}<small>${x.resolved_at ? '办结时间' : x.next_due && x.enrollment_state === '在管' ?
+      (x.next_due.slice(0, 4) === state.today.slice(0, 4) ? x.next_due.slice(5) : x.next_due) + ' 跟进' : x.created.slice(5, 16)}</small></span>
     <span class="todo-state">${tag(x)}<small>${x.read_at ? '已阅' : '未阅'}</small></span>
     <span class="todo-go">${next(x)} ${icon('next', 14)}</span>`, 'todo-row', `data-id="${x.id}"`)
 }
@@ -136,7 +137,7 @@ function show(item, saved, resume, writing = new Map()) {
   const tabs = ['public_reply', ...(active ? ['course_note'] : []), 'internal_note', ...(active ? ['schedule_next'] : []), ...(!done ? ['complete'] : [])]
   const lastAction = item.actions.find(x => x.kind !== 'read')?.id || 0
   modal('待办详情', `<div id="todo-detail" data-id="${item.id}" data-eid="${item.eid}" data-action="${lastAction}">
-    <div class="todo-heading"><div class="row"><h2>${esc(item.name)}</h2><span class="muted">${esc(item.code)}</span>${tag(item)}</div>
+    <div class="todo-heading"><div class="row"><h2>${esc(item.name)}</h2><span class="muted">${esc(item.code)}</span>${tag(item)}${item.reminder ? badge(item.reminder, 'warn') : ''}</div>
       <p class="muted">${esc(item.program)} · #${item.eid} · ${item.created.slice(0, 16)}</p>
       ${item.read_at ? badge('已阅', 'good') : button('mark-read', '标记已阅', 'plain')}</div>
     <div class="todo-columns"><div class="todo-left"><div>${source(item)}${candidates(item)}${todoFacts(item.course)}</div>
@@ -180,7 +181,8 @@ function show(item, saved, resume, writing = new Map()) {
         area('随访内容（患者可见）', 'content', '', 'rows="2" required maxlength="1000"')
     } else {
       label = '确认处理'
-      fields = picker('outcome', '处理结果', ['无需反馈', ...(active ? ['待补充'] : []), '已联系，办结']) +
+      const finish = '已联系，办结'
+      fields = picker('outcome', '处理结果', [...(contacted ? [finish] : []), '无需反馈', ...(active ? ['待补充'] : []), ...(!contacted ? [finish] : [])]) +
         '<div id="outcome"></div>'
     }
     $('#step').innerHTML = `<form class="stack" id="todo-form" data-kind="${kind}">${fields}
@@ -227,7 +229,7 @@ function show(item, saved, resume, writing = new Map()) {
     if ($('#todo-form')?.dataset.kind !== b.dataset.kind) step(b.dataset.kind)
     $('#step').scrollIntoView({ block: 'nearest' })
   }
-  if (!done && (!saved || saved === 'course_note')) step('public_reply')
+  if (!done && (!saved || saved === 'course_note')) step(item.state === '待办结' ? 'complete' : 'public_reply')
   if (saved && saved !== 'course_note') $('.log-entry')?.scrollIntoView({ block: 'nearest' })
 }
 

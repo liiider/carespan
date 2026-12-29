@@ -36,6 +36,7 @@ import gateway
 import model
 import model_store
 import programs
+import workload
 from catalog import HERE, connect, j
 from core import Fault, Scope, auth, day, integer, owner_for, require, stamp, text
 from workspace import initialize, working_path
@@ -48,6 +49,7 @@ def home(s, _):
     data = {'role': 'doctor' if s.doctor else 'patient', 'today': day(), 'programs': programs.programs(s)}
     if s.doctor:
         data['doctor'] = care.profile(s.db)
+        data['reminder_hours'] = workload.reminder_hours(s)
         data['threads'] = chat.list_threads(s, {})
     else:
         data.update(people=care.people(s, {}), enrollments=care.memberships(s), notices=care.notifications(s))
@@ -85,6 +87,7 @@ READ = {
 
 WRITE = {
     'doctor-profile': care.save_profile,
+    'reminder-settings': workload.configure,
     'invite-create': care.invite_create,
     'invite-review': care.invite_review,
     'invite-revoke': care.invite_revoke,

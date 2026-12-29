@@ -4,6 +4,7 @@ import json
 import re
 from collections import defaultdict
 from decimal import Decimal
+import workload
 
 from catalog import j, one, rows, scalar
 from core import (confirmed_write, date_string, day, found, integer, number, objects,
@@ -237,10 +238,11 @@ def documents(c, eid):
 
 def issues(c, eid):
     """每次入站一条，不按附件数或问卷派生文档数计数。"""
-    return rows(c, """SELECT t.id AS todo,t.title,t.task,t.handoff,t.summary,t.state,t.created,t.next_due,
+    return rows(c, f"""SELECT t.id AS todo,t.title,t.task,t.handoff,t.summary,{workload.STATE} AS state,t.created,t.next_due,
                     t.priority,t.reasons,h.question,h.occurred,k.kind AS task_kind,k.response,
                     k.revision,a.score,a.band,a.alerts
                     FROM todo t JOIN enrollment e ON t.eid=e.id AND t.member=e.member
+                    {workload.LAST_CONTACT}
                     LEFT JOIN handoff h ON h.id=t.handoff AND h.eid=t.eid AND h.member=t.member
                     LEFT JOIN task k ON k.id=t.task AND k.eid=t.eid
                     LEFT JOIN assessment a ON a.task=k.id AND a.eid=t.eid
@@ -344,6 +346,8 @@ def model_facts(data, *, monitor_only=False):
     """只取可核实的片段和来源指针。原件、内部备注、未确认候选和被修正的旧值不进生成上下文。"""
     def item(x):
         fact = {'回执': x['todo'], '登记时间': x['created'], '事项': x['title'], '处理状态': x['state']}
+        if x['next_due']:
+            fact['医生跟进日期'] = x['next_due']
         if x['question']:
             fact.update(患者转交原话=x['question'], 发生时间=x['occurred'] or '待补充', 患者确认摘要=x['summary'])
         else:

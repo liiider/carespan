@@ -10,6 +10,7 @@ from pathlib import Path
 
 import course
 import inbox
+import workload
 from core import confirmed_write
 from catalog import j, one, rows, scalar
 from core import (ARCHIVE_PROGRAM, DOCTOR_DEFAULTS, ENROLL, ZONE, Fault, choice, date_string, day,
@@ -218,28 +219,19 @@ def consult_session(c, device, eid=None):
 def workbench(s, _):
     """保留按派发任务统计的三个旧分类，待办与今日应发独立查询。"""
     s.medical()
-    today = day()
-    tasks = rows(s.db, """
-        SELECT t.id,t.eid,t.title,t.kind,t.due,t.submitted,m.name,m.mrn,m.code,coalesce(v.title,p.title) AS program,
-               l.forwarded_at,l.expires AS link_expires,
-               CASE WHEN t.submitted IS NOT NULL THEN 'submitted'
-                    WHEN t.due < ?1 THEN 'overdue' ELSE 'today' END AS bucket
-        FROM task t JOIN enrollment e ON e.id=t.eid
-        JOIN member m ON m.id=e.member JOIN program p ON p.ref=e.program JOIN version v ON v.ref=e.program AND v.ver=e.ver
-        LEFT JOIN task_link l ON l.task=t.id AND l.eid=t.eid AND l.member=e.member
-          AND l.revoked_at IS NULL AND l.consumed_at IS NULL AND l.expires>?2
-        WHERE e.state='在管' AND t.terminated IS NULL AND t.termination_reason IS NULL
-          AND ((t.submitted IS NULL AND t.due <> '' AND t.due <= ?1)
-               OR substr(t.submitted,1,10) BETWEEN date(?1,'-6 days') AND ?1)
-        ORDER BY t.submitted IS NOT NULL, t.submitted DESC, t.due, t.id DESC
-    """, today, stamp())
+    now = stamp()
+    today = now[:10]
+    tasks = workload.tasks(s.db, now, detail=True)
     applications = invites(s, {}, submitted=True)
     due = rows(s.db, """SELECT f.*,m.name,m.code,m.mrn,v.title AS program FROM followup_plan f
         JOIN enrollment e ON f.eid=e.id AND f.member=e.member JOIN member m ON m.id=f.member
         JOIN version v ON e.program=v.ref AND e.ver=v.ver
         WHERE f.state='待发起' AND f.due<=? AND e.state='在管' ORDER BY f.due,f.id""", today)
-    return {'today': today, 'tasks': tasks, 'invites': applications, 'invite_count': len(applications),
-            'todos': inbox.queue(s, resolved_since=day(-6)), 'due_plans': due}
+    todos = inbox.queue(s, resolved_since=day(-6), as_of=now)
+    return {'today': today, 'tasks': [x for x in tasks if x['bucket'] != 'upcoming'],
+            'upcoming': [x for x in tasks if x['bucket'] == 'upcoming'],
+            'invites': applications, 'invite_count': len(applications), 'todos': todos, 'due_plans': due,
+            'counts': workload.counts(todos, tasks, len(due))}
 
 
 def people(s, d):

@@ -151,10 +151,16 @@ async function task() {
   const t = await readTask()
   document.title = doctor + ' · 本次随访'
   const reading = ['article', 'instruction'].includes(t.kind)
-  const future = t.due > t.today
+  if (t.due > t.today) {
+    const [year, month, date] = t.due.split('-').map(Number)
+    return main(`${identity(t)}<section class="card status-panel">
+      <span class="status-icon">${icon('clock', 32)}</span><h1>${esc(t.title)}</h1>
+      <p>这次随访还没开始。<br>请从 <b>${year}年${month}月${date}日</b> 起<br>再打开这个链接。</p>
+      </section>${contact(t)}`, 'single')
+  }
   const deadline = `${Number(t.expires.slice(5, 7))}月${Number(t.expires.slice(8, 10))}日 ${t.expires.slice(11, 16)}`
   main(`${identity(t)}<h1>${esc(t.title)}</h1>
-    <div class="task-info">${future ? t.due + ' 开始' : '截止 ' + deadline}${t.revision ? ' · 第 ' + t.revision + ' 版' : ''}</div>
+    <div class="task-info">截止 ${deadline}${t.revision ? ' · 第 ' + t.revision + ' 版' : ''}</div>
     <form id="single-task" autocomplete="off">
       ${t.kind === 'monitor' ? '<div id="measurements"></div><button class="text-action" id="add-time" type="button">＋ 再填一次测量</button>' :
         t.kind === 'report' ? '' : taskBody(t)}
@@ -162,14 +168,14 @@ async function task() {
       ${t.allow_upload ? `<section class="card report-picker"><h2>上传报告</h2>
         <p>${esc(t.upload_hint)}</p><small>图片或 PDF，每份不超过 20 MB</small>
         <div id="files"></div>${picker}</section>` : ''}
-      ${errorLine}<button class="btn primary wide" type="submit" ${future ? 'disabled' : ''}>提交给${esc(doctor)}</button>
+      ${errorLine}<button class="btn primary wide" type="submit">提交给${esc(doctor)}</button>
     </form>${contact(t)}`, 'single')
   const form = root.querySelector('form')
   const readings = t.kind === 'monitor' && monitorForm(form, t.payload.fields)
   const button = form.querySelector('[type=submit]')
   const alert = form.querySelector('.error')
   const uploads = t.allow_upload ? attachments(body => request('public/task-upload', { token, ...body }),
-    busy => { button.disabled = busy || future; alert.hidden = true }, failure) : null
+    busy => { button.disabled = busy; alert.hidden = true }, failure) : null
   function expire() {
     const left = Date.parse(t.expires.replace(' ', 'T') + '+08:00') - Date.now()
     if (left <= 0) return finishTask(false)

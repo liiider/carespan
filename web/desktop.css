@@ -1736,7 +1736,7 @@
 .model-advanced[open] summary { margin-bottom: 14px; }
 
 /* 医生待办、随访和病程 */
-.todo-filter { display: flex; gap: 3px; }
+.todo-filter { display: flex; flex-wrap: wrap; gap: 3px; }
 .todo-filter button { min-height: 34px; border-radius: var(--radius-pill); padding: 0 10px; font-size: 13px; color: var(--text); }
 .todo-filter button[aria-pressed=true] { background: var(--brand-tint); color: var(--dark); font-weight: 600; }
 .todo-row {

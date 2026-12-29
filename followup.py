@@ -180,6 +180,7 @@ def public_task(c, name, d, cookie):
         return {**care.profile(c), 'expires': link['expires'], 'today': day(),
                 **{k: public[k] for k in ('kind', 'title', 'due', 'payload', 'allow_upload', 'upload_hint', 'revision')}}
     if name == 'task-upload':
+        require(t['due'] <= day(), '该任务尚未到填写日期')
         require(link['allow_upload'], '本次随访无需附件')
         return stage(c, owner, d, min(link['expires'], care.after(24)))
     require(name == 'task-submit', '地址无效', 404)

@@ -52,6 +52,7 @@ export async function openSettings(button) {
   const status = data.fixed ? data.model : data.enabled ? data.profiles[selected].model : '未启用'
   modal('系统设置', `<div class="model-tabs" role="group" aria-label="设置分组">
     <label><input type="radio" name="settings-tab" value="profile" checked><span>公开信息</span></label>
+    <label><input type="radio" name="settings-tab" value="reminders"><span>待办提醒</span></label>
     <label><input type="radio" name="settings-tab" value="model"><span>模型服务</span></label>
   </div>
   <form id="doctor-profile" autocomplete="off">
@@ -63,6 +64,14 @@ export async function openSettings(button) {
       ${field('备用联系方式', 'doctor_contact', doctor.doctor_contact, 'required maxlength="150"')}
       ${field('服务时间', 'doctor_hours', doctor.doctor_hours, 'required maxlength="80"')}
     </div>${foot()}
+  </form>
+  <form id="reminder-settings" hidden>
+    <div class="stack">
+      ${field('处理或反馈超过几小时后提醒', 'hours', state.home.reminder_hours ?? '',
+        'min="1" max="8760" step="1" placeholder="留空关闭时限提醒"', 'number')}
+      <p class="muted">从患者提交起按自然小时计时。保存回复后改从这条回复起算，登记联系后停止反馈提醒。</p>
+      <p class="muted">待补充事项按约定日期跟进。提醒只在医生工作台显示，不会发送消息。</p>
+    </div>${foot('保存提醒')}
   </form>
   <section id="model-panel" hidden>
     <div class="between model-summary"><b>${data.deployment_mode ? (cloud ? '云托管' : '私有部署') : '模型服务'}</b>
@@ -79,6 +88,7 @@ export async function openSettings(button) {
   </section>`)
   for (const tab of $$('[name=settings-tab]', dialog)) tab.onchange = () => {
     $('#doctor-profile').hidden = tab.value !== 'profile'
+    $('#reminder-settings').hidden = tab.value !== 'reminders'
     $('#model-panel').hidden = tab.value !== 'model'
     $('.error', dialog).hidden = true
   }
@@ -130,6 +140,20 @@ forms['doctor-profile'] = async form => {
   close()
   for (const el of $$('[data-doctor-name]')) el.textContent = state.home.doctor.doctor_name
   toast('公开信息已保存')
+}
+
+forms['reminder-settings'] = async form => {
+  const value = form.elements.hours.value
+  if (form.dataset.last !== value) {
+    form.dataset.last = value
+    form.dataset.request = crypto.randomUUID()
+  }
+  const response = await post('reminder-settings', { hours: value || null, confirmed: true, request_id: form.dataset.request })
+  state.home.reminder_hours = response.hours
+  if (!form.isConnected) return
+  close()
+  if ($('.workbench')) await state.render()
+  toast(response.hours ? '待办提醒已保存' : '时限提醒已关闭')
 }
 
 forms['model-settings'] = async (form) => {

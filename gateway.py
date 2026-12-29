@@ -8,7 +8,7 @@ from catalog import j
 from core import Fault
 
 INTENTS = (
-    ('任务|待办|待交|几项', '核对待办和任务数量'),
+    ('任务|待办|待交|几项|工作台|待处理|待提交|待反馈|应发|超时|逾期', '核对待办和任务数量'),
     ('安排|计划|预约', '核对已有随访安排'),
     ('病程|变化|草稿|近况|记录|指标', '回顾本次管理记录'),
     ('文章|指南|知识|经验|材料|文献', '查找适用资料'),
@@ -60,8 +60,13 @@ def layout(cfg, *, drafting, facts, question=''):
 def local_sections(data, question=''):
     facts = data.get('系统记录', {})
     pending = [f'{k} {facts[k]} 项' for k in COUNTS if k in facts]
+    if '今日应发数' in facts:
+        pending += [f"待反馈 {facts['待反馈数']} 项，需跟进 {facts['应跟进数']} 项。",
+                    f"今日应发 {facts['今日应发数']} 项。待交任务中，已转发未逾期 {facts['已转发待交数']} 项，"
+                    f"逾期 {facts['已逾期数']} 项。"]
     for x in facts.get('未解决事项', [])[:4]:
-        pending.append(f"回执 {x['回执']} · {x['处理状态']}　{x['事项']}")
+        follow = ' · ' + x['医生跟进日期'] + ' 跟进' if x.get('医生跟进日期') else ''
+        pending.append(f"回执 {x['回执']} · {x['处理状态']}　{x['事项']}" + follow)
     for x in facts.get('患者待提交任务', [])[:4]:
         pending.append(f"患者待交 · {x['due']}　{x['title']}")
     if facts.get('待澄清'):

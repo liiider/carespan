@@ -5,6 +5,7 @@ import re
 
 import course
 import extraction
+import workload
 from catalog import j, one, rows, scalar
 from core import choice, date_string, day, found, hydrate, integer, require, stamp, text, write_once
 
@@ -92,27 +93,32 @@ def links(c, tid, eid):
                 stamp(), tid, eid)
 
 
-def queue(s, *, eid=None, todo_id=None, resolved_since=None):
+def queue(s, *, eid=None, todo_id=None, resolved_since=None, as_of=None):
     s.medical()
-    result = rows(s.db, """SELECT t.*,m.name,m.code,m.mrn,v.title AS program,e.state AS enrollment_state,
-        e.started, a.score,a.band,a.alerts,h.question
+    result = rows(s.db, f"""SELECT t.*,m.name,m.code,m.mrn,v.title AS program,e.state AS enrollment_state,
+        e.started, a.score,a.band,a.alerts,h.question, {workload.STATE} AS visible_state, last.created AS last_at
         FROM todo t JOIN enrollment e ON e.id=t.eid AND e.member=t.member JOIN member m ON m.id=t.member
         JOIN version v ON v.ref=e.program AND v.ver=e.ver
         LEFT JOIN assessment a ON a.task=t.task AND a.eid=t.eid
         LEFT JOIN handoff h ON h.id=t.handoff AND h.member=t.member AND h.eid=t.eid
+        {workload.LAST_CONTACT}
         WHERE (? IS NULL OR t.eid=?) AND (? IS NULL OR t.id=?)
         AND (? IS NULL OR t.resolved_at IS NULL OR t.resolved_at>=?)
         ORDER BY t.priority DESC,t.created,t.id""", eid, eid, todo_id, todo_id, resolved_since, resolved_since)
     if not result:
         return []
     by_id = {x['id']: x for x in result}
-    now = dt.datetime.fromisoformat(stamp())
+    as_of = as_of or stamp()
+    now = dt.datetime.fromisoformat(as_of)
     for item in result:
+        item['state'] = item.pop('visible_state')
         hydrate(item, 'reasons', 'alerts')
         item['wait_minutes'] = max(0, int((now - dt.datetime.fromisoformat(item['created'])).total_seconds() // 60))
         item['files'] = []
+    workload.review_pending(result, workload.reminder_hours(s), as_of)
     if resolved_since:
         # 工作台只需要原因标签，原件清单在打开个案或处理详情时取。
+        result.sort(key=lambda x: (-x['priority'], 'reminder' not in x))
         return result
     files = rows(s.db, """SELECT b.id AS todo,f.id,f.name,f.mime FROM document d
         JOIN attachment f ON f.id=d.file AND f.eid=d.eid
@@ -201,7 +207,8 @@ def record_action(c, item, e, kind, d, request, draft):
         content = text(d.get('content'), ACTION[kind], 4000)
         if kind == 'public_reply':
             require(not visible or e['state'] == '在管', '该入组已结束，无法在患者入口公开', 409)
-            state, due = '待反馈', None
+            # 保存回复不取消已经定下的补充材料跟进日。登记联系与办结各自独立。
+            state = '待反馈'
     elif kind == 'contact_log':
         reply = scalar(c, "SELECT max(id) FROM todo_action WHERE todo=? AND eid=? AND kind='public_reply'", tid, eid)
         if 'reply' in d:
@@ -215,6 +222,8 @@ def record_action(c, item, e, kind, d, request, draft):
         meta.update(method=method, contacted_at=when)
         if d.get('complete') is True:
             state, due = '已办结', None
+        elif due and state == '待反馈':
+            state = '待补充'
     elif kind == 'schedule_next':
         require(e['state'] == '在管', '该入组已经结束', 409)
         date = date_string(d.get('due'))

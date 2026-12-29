@@ -1,6 +1,8 @@
+import datetime as dt
 import json
 import re
 import course
+import workload
 
 from inbox import by_title, current_plan, legacy_plan, plans, public_progress
 from care import observed_values
@@ -9,6 +11,8 @@ from core import day, stamp
 
 SURVEY = re.compile('问卷|随访表|题目|题干|选了|答案|填[写答了]|量表|选择|答了|看清|提交|体验|所选|作答|选项|勾选')
 TASKS = re.compile('任务|待办|完成|随访|随诊|待做|打卡|已办|逾期|嘱托')
+WORKLOAD = re.compile('工作台|待办|待处理|待交|待提交|待反馈|待转发|待补充|应跟进|应发|超时|逾期|'
+                      '没交|未交|未提交|未处理|要处理|要反馈|要跟进|需处理|还没交|未完成的?任务')
 FOLLOW = re.compile('随访|随诊')
 BOOKING = re.compile('预约|复诊|日程|哪一天|下次复查')
 PATH = re.compile('旅程|推荐|个人随访安排|当前阶段计划|随访计划|随访契约|下[一]?[次回趟].{0,4}随[访诊]|下次安排|安排|计划|随[访诊].{0,5}(哪天|时间|日期|几号|什么时候)')
@@ -22,13 +26,13 @@ PAST_FORM = re.compile('选了什么|填了什么|怎么(?:填[写答]?|写|选)
 EDITION = re.compile('第几版|哪个版|哪一?版|什么版本|什么版号')
 RECEIPT = re.compile(r'回执\s*(?:编号|号码?|单号)?\s*[#＃第:：是为]?\s*(\d+)\s*号?')
 LATEST = re.compile('最近一次|上一?次|最新|最后一次')
-OUTSTANDING = re.compile('还(?:要|需[要]?|得)(?:做|填|交)什么|(?:待交|待填写|待提交|没交|未交|未完成).{0,4}(?:任务|问卷|随访表)|'
-                         '(?:任务|问卷|随访表).{0,4}(?:没交|没填|没做|没完成|未交|待交|待提交|未提交|未完成)')
+OUTSTANDING = re.compile('还?(?:要|需要?|得)(?:做|填|交|提交)什么|(?:待交|待填写|待提交|没交|未交|未完成).{0,4}(?:任务|问卷|随访表)|'
+                         '(?:任务|问卷|随访表).{0,4}(?:没交|没提交|没填|没做|没完成|未交|待交|待提交|未提交|未完成)')
 
 
 def query_date(q):
     date = next((day(offset) for word, offset in [('昨天', -1), ('昨日', -1), ('前天', -2),
-                                                ('今天', 0), ('今日', 0)] if word in q), None)
+                                                ('今天', 0), ('今日', 0), ('明天', 1), ('明日', 1), ('后天', 2)] if word in q), None)
     explicit = re.search(r'(?:(\d{4})[-年/])?(\d{1,2})[-月/](\d{1,2})日?', q)
     if explicit:
         year, month, date_day = explicit.groups()
@@ -103,6 +107,43 @@ def patient_history(c, eid, question, choices, *, editions=False):
         x['label'] + '　' + str(x['answer']) for x in json.loads(target['response']))
 
 
+def outstanding(s, eid, question):
+    """按任务日核对尚未提交的事项。链接失效不代表已提交，也不提供重签入口。"""
+    date = query_date(question)
+    week = re.search('本周|这周|上周|下周', question)
+    explicit = OUTSTANDING.search(question)
+    if not (explicit or ((date or week) and re.search('任务|待办|待交|还要交|没交', question)
+                         and not STATUS.search(question))):
+        return None
+    now = stamp()
+    tasks = by_title(workload.tasks(s.db, now, eid=eid, titles=True), question)
+    if date:
+        tasks = [x for x in tasks if x['due'] == date]
+        label = '今日' if date == now[:10] else date + ' '
+    elif week:
+        today = dt.date.fromisoformat(now[:10])
+        start = today + dt.timedelta(days={'上周': -7, '下周': 7}.get(week[0], 0) - today.weekday())
+        end = (start + dt.timedelta(days=7)).isoformat()
+        tasks = [x for x in tasks if start.isoformat() <= x['due'] < end]
+        label = week[0]
+    else:
+        label = ''
+    if label:
+        heading = f'{label}待办 {len(tasks)} 项。'
+    elif not tasks:
+        return '目前没有待提交的任务。'
+    else:
+        heading = f'还有 {len(tasks)} 项待提交。'
+    lines = [heading]
+    for item in tasks[:10]:
+        prefix = '' if date else (item['due'] or '') + '　'
+        suffix = '' if item['link_expires'] else '（请联系医生重新发送链接）'
+        lines.append(prefix + item['title'] + suffix)
+    if len(tasks) > 10:
+        lines.append('仅列出前 10 项，可以按日期查询。')
+    return '\n'.join(lines)
+
+
 def patient_answer(s, eid, question, choices=None):
     """回执、预约、已公开文字不经模型改写。"""
     s.patient()
@@ -115,14 +156,10 @@ def patient_answer(s, eid, question, choices=None):
         return patient_history(s.db, eid, question, choices, editions=True)
     if PAST_FORM.search(question) and (not REPORT.search(question) or re.search('问卷|量表|随访表', question)):
         return patient_history(s.db, eid, question, choices)
-    if (OUTSTANDING.search(question) and not REPORT.search(question)
-            and not re.search('今天|今日|明天|昨日|昨天|本周|上周', question)):
-        tasks = rows(s.db, """SELECT title,due FROM task WHERE eid=? AND submitted IS NULL AND terminated IS NULL
-            AND termination_reason IS NULL ORDER BY due,id""", eid)
-        if not tasks:
-            return '目前没有待提交的任务。'
-        return f'还有 {len(tasks)} 项待提交。\n' + '\n'.join(
-            (x['due'] or '') + '　' + x['title'] for x in tasks[:10])
+    if not (REPORT.search(question) or REPLY.search(question) or re.search('怎么填|如何填|怎么选|题意|材料|资料', question)):
+        pending = outstanding(s, eid, question)
+        if pending:
+            return pending
     if re.search('怎么填|如何填|怎么选|题意', question):
         active = rows(s.db, """SELECT t.title,t.payload FROM task t JOIN task_link l ON l.task=t.id AND l.eid=t.eid
             WHERE t.eid=? AND t.kind IN ('survey','scale') AND t.submitted IS NULL AND t.terminated IS NULL
@@ -146,11 +183,6 @@ def patient_answer(s, eid, question, choices=None):
     plan = PATH.search(question) and not re.search('方案|原文|通用|旅程|推荐|契约', question)
     booking = re.search('预约|复诊|下次复查', question)
     if not (reply or report or status or plan or booking or re.search('内部备注|内部记录|未公开', question)):
-        if (re.search('今天|今日', question) and re.search('任务|待办|待交|还要交|没交', question)
-                and not re.search('昨日|昨天|明天|上周|本周', question)):
-            tasks = rows(s.db, """SELECT title FROM task WHERE eid=? AND due=? AND submitted IS NULL
-                                  AND terminated IS NULL AND termination_reason IS NULL ORDER BY id""", eid, day())
-            return f'今日待办 {len(tasks)} 项。' + '、'.join(t['title'] for t in tasks[:10])
         return None
     data, date, ambiguous = match_progress(s.db, eid, question)
     parts = []
@@ -301,6 +333,8 @@ def journey(c, eid, question, *, for_context=False):
 
 def inventory(s, e, q, trace, tools):
     if not e:
+        if WORKLOAD.search(q):
+            return workload.summary(s)
         return project_list(s)
     eid, c = e['id'], s.db
     direct = SURVEY.search(q) or PAST_FORM.search(q) or 'get_record_entry' in tools
@@ -320,6 +354,8 @@ def inventory(s, e, q, trace, tools):
     def read_profile():
         receipts = None
         result = {'当前项目': e['title'], '方案版本': f'v{e["ver"]}'}
+        if s.doctor and WORKLOAD.search(q) and (not REPORT.search(q) and not RECEIPT.search(q)):
+            result.update(workload.summary(s, eid))
         if s.bound_member is None:
             result['当前阶段'] = e['stage_title'] or '未记录'
         if wants_stage:
