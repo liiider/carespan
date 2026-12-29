@@ -2,7 +2,7 @@ import json
 import re
 import course
 
-from inbox import by_title, current_plan, plans, public_progress
+from inbox import by_title, current_plan, legacy_plan, plans, public_progress
 from care import observed_values
 from catalog import one, rows, scalar
 from core import day, stamp
@@ -194,6 +194,8 @@ def case_sources(facts):
     def add(kind, key):
         if type(key) is int and key > 0:
             links[kind, key] = dict(kind=kind, id=key)
+    if facts.get('阶段确认'):
+        add('document', facts['阶段确认']['档案'])
     for name in ('上次以来的变化', '随访记录', '原始资料', '近期病程', '最近填答记录', '提交状态',
                  '医生公开回复', '对应反馈', '监测序列', '观测记录', '待补充与待核实', '未解决事项'):
         for x in facts.get(name, []):
@@ -281,12 +283,17 @@ def survey_rows(c, eid, completed, doctor, trace):
     return result
 
 
-def journey(c, eid, question):
+def journey(c, eid, question, *, for_context=False):
     info = one(c, 'SELECT version FROM journey_state WHERE eid=?', eid) or {}
     version = info.get('version')
     count = scalar(c, 'SELECT count(*) FROM decision WHERE eid=?', eid)
     result = {'旅程版本': version or '未查到', '推荐条数': count if version or count else '未查到',
               '个人随访安排': current_plan(c, eid)}
+    if not for_context or (re.search('原有|历史|以前|旧|当时', question) and '旅程' in question):
+        old = legacy_plan(c, eid)
+        if old:
+            # 保留旧旅程读取接口，生成上下文只在明确问历史时给出另行标注的旧值。
+            result['历史旅程安排（待核对）' if for_context else '个人随访安排'] = old
     if re.search('依据|原因|理由|哪些推荐|建议内容|推荐内容|推荐是什么|推荐有哪些', question):
         result['推荐依据'] = rows(c, 'SELECT title,reason,basis FROM decision WHERE eid=? ORDER BY id', eid)
     return result
@@ -306,12 +313,19 @@ def inventory(s, e, q, trace, tools):
     wants_journey = s.doctor and (PATH.search(q) or 'get_patient_journey' in tools)
     review = s.doctor and re.search('病程|变化|转交|患者问题|原始资料|医生记录|随访记录|医生确认|个案摘要|未解决|未处理|最近情况|近期情况|待处理|起草|草拟|上次以来|患者.{0,5}问了|上次记录|最近的记录|患者近况|病史|病情摘要', q)
     monitor = s.doctor and re.search('监测|自测|测量|数值|指标|趋势|血糖|血压|体重', q)
-    wants_profile = (review or monitor or direct or archive or wants_task or wants_journey or 'get_patient_profile' in tools or
+    wants_stage = s.doctor and (review or '阶段' in q)
+    wants_profile = (review or monitor or direct or archive or wants_task or wants_journey or wants_stage or 'get_patient_profile' in tools or
                      re.search('观测|测评|指标|血压|血糖|体重|报告|作业|入组日', q))
 
     def read_profile():
         receipts = None
-        result = {'当前项目': e['title'], '方案版本': f'v{e["ver"]}', '当前阶段': e['stage_title'] or '未记录'}
+        result = {'当前项目': e['title'], '方案版本': f'v{e["ver"]}'}
+        if s.bound_member is None:
+            result['当前阶段'] = e['stage_title'] or '未记录'
+        if wants_stage:
+            confirmation = course.stage_fact(s, e)
+            if confirmation:
+                result['阶段确认'] = confirmation
         if re.search('入组|加入|随访', q):
             result['入组日'] = e['started'][:10]
         if archive:
@@ -378,7 +392,7 @@ def inventory(s, e, q, trace, tools):
     else:
         result = read_profile()
     if wants_journey:
-        result.update(trace.run('get_patient_journey', {'enrollment_id': eid}, lambda: journey(c, eid, q),
+        result.update(trace.run('get_patient_journey', {'enrollment_id': eid}, lambda: journey(c, eid, q, for_context=True),
                                 lambda x: {k: v for k, v in x.items() if k != '推荐依据'}))
     if direct:
         receipt = receipt_number(q)

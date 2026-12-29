@@ -27,13 +27,13 @@ def plans(c, eid):
 
 
 def current_plan(c, eid):
-    """旧旅程的无结构安排仅供医生看，已有结构化安排时不再回退到旧缓存。"""
-    active = plans(c, eid)
-    if active:
-        return active
-    old = scalar(c, """SELECT plan FROM journey_state WHERE eid=? AND NOT EXISTS
+    return plans(c, eid) or '未查到已登记的个人随访安排'
+
+
+def legacy_plan(c, eid):
+    """创建结构化安排后，旅程缓存跟随新安排变化，不再视为独立的历史来源。"""
+    return scalar(c, """SELECT plan FROM journey_state WHERE eid=? AND NOT EXISTS
                     (SELECT 1 FROM followup_plan f WHERE f.eid=journey_state.eid)""", eid)
-    return old or '未查到已登记的个人随访安排'
 
 
 def sync_plan(c, eid):
@@ -296,7 +296,7 @@ def timeline(s, mid):
             add('监测候选', r['quote'], r['created'], category,
                 todo=r['todo'], author=r['method'], status=r['decision'] or category)
         for doc in course.documents(c, eid):
-            if doc['kind'] not in ('随访记录', '报告'):
+            if doc['kind'] not in ('随访记录', '报告', '随访阶段'):
                 continue
             category = doc['category'] or ('原始资料' if doc['kind'] == '报告' else '旧记录待核对')
             add(doc['kind'], doc['headline'] if doc['file'] else doc['content'], doc['created'], category,

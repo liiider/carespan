@@ -15,6 +15,7 @@ from core import Fault, day, require, text
 SYSTEM = """你为医生整理随访沟通草稿。只返回 JSON 对象 {"summary":"供医生阅读的摘要","reply":"给患者的回复草稿","plan":"给患者的下次随访内容草稿"}。
 本次待办是当前问题，其他记录仅作背景。比较时标明日期、数值、单位和来源，只有一个时点不能说有变化。没有日期不能推算。
 只能使用提供的事实和有效资料。区分自述、医生核实、未核实的记录与未解析的文件。报告原件未交给模型，不能解释报告。
+随访阶段只表示医生标记的管理进度，不是疾病分期，不能据此推算个人日程。核对依据只供医生参考。
 以本次报告份数判定是否新交报告。本次关联的历史报告是医生核实记录引用的先前提交，保留原回执。不得把其他回执的报告说成本次提交。
 摘要说明变化、未办事项、资料缺口和下一步，注明回执或档案。专业资料的限制与例外优先，工作偏好用于表达。材料冲突须并列交给医生。
 回复先回应问题，使用患者能理解的简体中文。禁止泄露内部要点、识别信息、编号、医生笔记和其他患者资料。
@@ -70,6 +71,11 @@ def sources(data, refs, facts):
             continue
         add('document', x['id'], '档案 ' + str(x['id']) + ' · 随访记录 v' + str(x['version']),
             x['content'], created=x['occurred'] or x['created'], basis=x['basis'], source=x['source_document'])
+    stage = facts.get('阶段确认')
+    if stage:
+        add('document', stage['档案'], f"档案 {stage['档案']} · 随访阶段 v{stage['版本']}",
+            f"方案 v{facts['方案版本']} · {facts['当前阶段']} · {stage['确认人']} · {stage['状态']}",
+            created=stage['生效日期'], basis=stage['核对依据'])
     for x in data['reports']:
         if x['id'] not in documents:
             continue
@@ -114,6 +120,9 @@ def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), inc
         data['missing'].append({'text': '相同主题的专业依据不一致，请核对差异'})
     facts = course.model_facts(data)
     facts.update(项目=e['title'], 方案版本=e['ver'], 当前阶段=e['stage_title'] or '未记录')
+    stage = course.stage_fact(s, e)
+    if stage:
+        facts['阶段确认'] = stage
     for missed in selected['skipped'] if include_hints else ():
         hint = {'text': '未采用资料 · ' + missed['reason']}
         if hint not in facts['待补充与待核实']:
@@ -142,6 +151,8 @@ def record_summary(facts, focus, plans):
     lines = []
     if focus:
         lines.append(f"回执 {focus['回执']} · " + (focus.get('患者转交原话') or focus['事项'])[:200])
+    if facts.get('阶段确认'):
+        lines.append(f"随访阶段 · {facts['当前阶段']} · 档案 {facts['阶段确认']['档案']}")
     for x in facts['上次以来的变化'][:3]:
         lines.append(course.describe_change(x))
     for note in facts['随访记录'][:1]:
@@ -198,6 +209,8 @@ def check_patient_draft(patient, view):
     public = [x['body'] for x in view['patient']]
     private = [x['body'] for x in view['knowledge']]
     private.extend(x['原文'] for x in view['facts']['随访记录'])
+    if view['facts'].get('阶段确认'):
+        private.extend([view['facts']['阶段确认']['核对依据'], view['facts']['当前阶段']])
     candidate = knowledge.normalized(patient)
     for body in public:
         candidate = candidate.replace(knowledge.normalized(body), '\n')

@@ -60,12 +60,16 @@ function planPage(p) {
     (state.home.legacy_qa ? button('invite', icon('qr', 16) + '二维码', 'btn', p.archived ? 'disabled' : '') : '') +
     button('add-enrollment', icon('plus', 16) + '添加入组患者', 'btn primary', p.archived ? 'disabled' : '')
   const stages = p.versions[0].stages
+  const used = new Set(p.people.map(x => x.ver + '/' + x.stage))
+  const choices = p.versions.flatMap(v => v.stages
+    .filter(x => x.ver === p.current || used.has(x.ver + '/' + x.position))
+    .map(x => [x.ver + '/' + x.position, (p.versions.length > 1 ? 'v' + x.ver + ' · ' : '') + x.title]))
   return `${detailHeader('programs', p.title, '返回列表')}<div class="detail-body"><div class="detail-inner">
  <section class="card program-info"><div class="between"><div class="row"><h2>${esc(p.title)}</h2>${badge(p.disease, 'pale')}${badge(p.archived ? '已归档' : 'v' + p.current, p.archived ? 'warn' : 'good')}</div><span class="muted">${esc(p.code)}</span></div>
  <div class="muted mt8">共 ${stages.length} 个阶段 · ${p.metrics.length} 项观测指标</div><div class="row space">${actionsHtml}</div></section>
  <section class="card">
  <div class="between"><h2>入组患者</h2><span class="muted">共 ${new Set(p.people.map(x => x.member)).size} 人</span></div>
- <div class="toolbar space enrollment-filters">${searchBox('en-filter', '姓名、编号或病历号')}<select id="status-filter" aria-label="入组状态">${options(['在管', '全部', '已完成', '已退出'], '在管')}</select><select id="stage-filter" aria-label="当前阶段">${options([['', '全部阶段'], ['none', '未记录'], ...stages.map((x) => [x.position, x.title])], '')}</select></div>
+ <div class="toolbar space enrollment-filters">${searchBox('en-filter', '姓名、编号或病历号')}<select id="status-filter" aria-label="入组状态">${options(['在管', '全部', '已完成', '已退出'], '在管')}</select><select id="stage-filter" aria-label="当前阶段">${options([['', '全部阶段'], ['none', '未记录'], ...choices], '')}</select></div>
  <div id="members"></div></section></div></div>`
 }
 function filterPeople() {
@@ -75,7 +79,7 @@ function filterPeople() {
   const people = plan.people.filter(
     (x) =>
       (status === '全部' || x.state === status) &&
-      (!stage || String(x.stage ?? 'none') === stage) &&
+      (!stage || (x.stage ? x.ver + '/' + x.stage : 'none') === stage) &&
       [x.name, x.member_code, x.mrn].some((t) => (t || '').toLowerCase().includes(q)),
   )
   $('#members').innerHTML = people.length
@@ -87,7 +91,7 @@ function filterPeople() {
               `<a href="#case/${p.id}/programs/${p.program}">${esc(p.name)}</a>`,
               esc(p.member_code) + (p.mrn ? '<br>' + esc(p.mrn) : ''),
               badge(p.state, p.state === '在管' ? 'good' : ''),
-              esc(p.stage_title || '未记录'),
+              (p.ver !== plan.current ? badge('v' + p.ver) + ' ' : '') + esc(p.stage_title || '未记录'),
               esc(p.started.slice(0, 16)),
               `<a aria-label="查看 ${esc(p.name)}" href="#case/${p.id}/programs/${p.program}">查看 ›</a>`,
             ),

@@ -73,7 +73,16 @@ def local_sections(data, question=''):
     arrangements = ([p['due'] + ' ' + p['content'] for p in plan] if isinstance(plan, list) else [plan] if plan else [])
     if facts.get('个人复诊预约'):
         arrangements.append(facts['个人复诊预约'])
+    if facts.get('历史旅程安排（待核对）'):
+        arrangements.append('历史旅程安排（待核对）　' + facts['历史旅程安排（待核对）'])
     records = [course.describe_change(x) for x in facts.get('上次以来的变化', [])[:6]]
+    if '当前阶段' in facts and ('阶段' in question or facts.get('阶段确认')):
+        marker = facts.get('阶段确认')
+        line = '当前随访阶段　' + facts['当前阶段']
+        if marker:
+            line += (f" · {marker['状态']} · {marker['确认人']} · {marker['生效日期']} · 档案 {marker['档案']}"
+                     f"\n核对依据　{marker['核对依据']}")
+        records.append(line)
     if (isinstance(facts.get('任务清单'), list) and not facts.get('患者待提交任务')
             and (not facts.get('近期病程') or re.search('任务|几项|完成|终止|逾期', question))):
         for x in facts['任务清单'][:6]:

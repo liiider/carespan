@@ -207,6 +207,22 @@ async function openDraft(s, id) {
   })
 }
 
+export function refreshAssistContext(host) {
+  const s = instances.get(host)
+  if (!s) return
+  s.load()
+  if (!s.draft || s.draft.stale) return
+  // 保留正在编辑的文字，阻止把旧版依据对应的预览当成新草稿使用。
+  const draft = $('.draft-review', host)
+  if (!draft) return
+  if (!$('.context-changed', draft)) {
+    draft.insertAdjacentHTML('afterbegin', '<p class="needs-check context-changed">随访阶段已更新。已保留当前文字供核对，请重新起草。</p>')
+  }
+  $('.draft-confirm', draft).hidden = true
+  for (const el of draft.querySelectorAll('button:not([data-act="hide-draft"]), input, select')) el.disabled = true
+  for (const el of draft.querySelectorAll('textarea')) el.readOnly = true
+}
+
 export function bindAssist(host, after, resume) {
   if (!host) return
   const s = { host, eid: +host.dataset.eid, todo: +host.dataset.todo, after }
@@ -224,6 +240,7 @@ export function bindAssist(host, after, resume) {
     if (n === s.lookup && host.isConnected) $('.assist-basis', host).innerHTML = sourceList(data)
   })
   const menu = $('[data-target]', host)
+  s.load = load
   if (menu) menu.onchange = load
   bindComparison(host, { active: !!$('.assist-tools', host), target: () => target(s),
     run: fn => run(s, fn), sourceList, initial: () => getValue(s, 'request') })

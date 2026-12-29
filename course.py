@@ -38,6 +38,18 @@ def describe(c, eid, document, occurred, category, who, *, basis='', source=None
               (document, eid, occurred, category, who, basis, source, todo, previous, version, legacy_visible))
 
 
+def stage_fact(s, e):
+    """只取医生对该次入组的最后一次确认。无记录的旧标记仍由入组字段展示。"""
+    s.medical()
+    doc = one(s.db, """SELECT d.id,d.created,x.occurred,x.version,x.basis,x.author
+        FROM document d JOIN document_detail x ON x.document=d.id AND x.eid=d.eid
+        WHERE d.eid=? AND d.kind='随访阶段' AND x.category='医生确认' ORDER BY d.id DESC LIMIT 1""", e['id'])
+    if doc:
+        return {'档案': doc['id'], '版本': doc['version'], '确认人': doc['author'], '生效日期': doc['occurred'],
+                '登记时间': doc['created'], '核对依据': doc['basis'], '阶段序号': e['stage'],
+                '状态': '医生确认' if e['stage'] else '医生已撤回标记'}
+
+
 def monitor_fields(s, d):
     s.medical()
     e = s.enrollment(d.get('eid'))

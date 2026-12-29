@@ -29,7 +29,8 @@ import {
 import { launch, manage } from './followup.js'
 import { timeline, projectTodos, bindTimeline } from './inbox.js'
 import { courseBoard, bindMeasurements } from './course.js'
-import { assistPanel, bindAssist } from './assist.js'
+import { assistPanel, bindAssist, refreshAssistContext } from './assist.js'
+import { stagePicker, bindStage } from './case-stage.js'
 import { openDrawer } from './chat.js'
 import { kinds, stopped, groupRecords, recordList, showDocument } from './records.js'
 let data,
@@ -96,11 +97,24 @@ function head(label, n, action = '') {
 }
 const countBtn = (label, id, n) =>
   button('case-list', esc(label) + (n ? badge(n) : ''), 'btn', `data-kind="${id}"`)
-function detailBody() {
-  const e = data.enrollment
-  const journey = data.journey
+
+function recentDocuments() {
   const records = groupRecords(data)
-  const active = e.state === '在管'
+  return `<section class="card recent-documents">${head('最近档案', records.length, countBtn('查看全部', 'documents'))}<p class="muted">共 ${data.documents.length} 份来源</p>${recordList(records.slice(0, 5), true) || empty('暂无档案文档')}</section>`
+}
+
+function stageSaved(next) {
+  if (!$('#dm-content') || data.enrollment.id !== next.enrollment.id) return
+  data = next
+  const old = $('.case-stage')
+  old.outerHTML = stagePicker(data, measurementSummary().total)
+  $('.recent-documents').outerHTML = recentDocuments()
+  bindStage(data, stageSaved)
+  refreshAssistContext($('.case-assist'))
+  $('.case-progress').focus({ preventScroll: true })
+}
+
+function measurementSummary() {
   const recorded = new Map()
   const verified = new Set()
   const ids = new Set(data.course.changes.map(x => x.current.id))
@@ -113,21 +127,27 @@ function detailBody() {
     verified.add(x.key)
     if (latest.has(x)) recorded.set(x.key, x)
   }
-  const stage = data.stages.find((x) => x.position === e.stage)
+  return { recorded, undated, total: verified.size + '/' + data.metrics.length }
+}
+
+function detailBody() {
+  const e = data.enrollment
+  const journey = data.journey
+  const active = e.state === '在管'
+  const { recorded, undated, total } = measurementSummary()
   return `<div class="detail-inner patient-detail-body">
  <section class="card dm-patient-hero"><div class="between"><div><div class="row"><h2>${esc(e.title)}</h2>${badge(e.state, active ? 'good' : '')}${badge('v' + e.ver)}</div>
  <p class="muted mt8">${esc([e.name, e.member_code, e.mrn].filter(Boolean).join(' · '))} · <span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(e.started.slice(0, 16))} 入组</p></div>
  <div class="row">${button('case-ai', icon('assistant', 17) + 'AI 助手')}${active ? launch(e.id) : ''}${active ? button('end-care', '结束入组', 'btn danger') : ''}</div></div>
- <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>医生核实过的指标 <b>${verified.size}/${data.metrics.length}</b></span></div>
+ ${stagePicker(data, total)}
 </section>
  ${courseBoard(data)}
  ${assistPanel(data.course, e)}
- ${stage ? `<section class="plan-board"><div><h2>当前阶段计划</h2><p class="muted">基于方案 v${e.ver}</p></div>${badge('阶段 ' + stage.position + ' · ' + stageName(e), 'good')}</section>` : ''}
  <div class="case-grid">
  ${projectTodos(data.todos)}
  ${data.decisions.length ? `<section class="card span-2">${head('决策与依据', data.decisions.length)}
  ${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}</section>` : ''}
- <section class="card span-2">${head('观测指标', data.metrics.length, active ? button('reextract', '重新抽取', 'btn small') : '')}
+ ${data.metrics.length || undated.length ? `<section class="card span-2">${head('观测指标', data.metrics.length, active && data.metrics.length ? button('reextract', '重新抽取', 'btn small') : '')}
  <p class="muted">只列最近一次测量中医生已核实的数值。缺测、时间不明和有冲突的结果请核对原记录。</p>
  ${data.metrics.length ? `<details class="mt8" ${data.metrics.length <= 6 ? 'open' : ''}><summary>查看所有指标</summary><div class="obs-grid">${data.metrics.map(m => {
     const r = recorded.get(m.key)
@@ -136,13 +156,11 @@ function detailBody() {
   }).join('')}</div></details>` : ''}
  ${undated.length ? `<details class="mt8"><summary>未记测量时间 · ${undated.length} 条</summary>
    ${undated.map(x => `<p>${esc(x.label)}　${esc(x.value)} ${esc(x.unit)} · ${esc(x.category || '旧记录待核对')}　
-     ${button('source-doc', '档案 ' + x.source, 'plain', `data-id="${x.source}" data-eid="${e.id}"`)}</p>`).join('')}</details>` : ''}</section>
+     ${button('source-doc', '档案 ' + x.source, 'plain', `data-id="${x.source}" data-eid="${e.id}"`)}</p>`).join('')}</details>` : ''}</section>` : ''}
  <section class="card">${head('近期任务', data.tasks.length, `<div class="row">${data.assessments.length ? countBtn('测评记录', 'assessments', data.assessments.length) : ''}${countBtn('查看全部', 'tasks')}</div>`)}<div id="recent-tasks"></div></section>
- <section class="card">${head('最近档案', records.length, countBtn('查看全部', 'documents'))}<p class="muted">共 ${data.documents.length} 份来源</p>${recordList(records.slice(0, 5), true) || empty('暂无档案文档')}</section>
- <details class="card span-2"><summary>方案阶段 · 共 ${data.stages.length} 个</summary>
- <ol class="case-stages">${data.stages.map((x) => `<li class="${x.position === e.stage ? 'here' : ''}">${esc(x.title)}</li>`).join('')}</ol></details>
+ ${recentDocuments()}
  ${journey ? `<details class="card span-2"><summary>患者旅程</summary><p class="muted mt8">${esc(journey.version || '版本未记录')} · 基于方案 v${e.ver} · 关键信息 ${journey.key_info} · 已溯源 ${journey.traced}</p>
- <div class="journey-step"><b>${stageName(e)}</b><p class="muted">${esc([journey.source, journey.note].filter(Boolean).join(' · '))}</p></div></details>` : ''}
+ <div class="journey-step"><p class="muted">${esc([journey.source, journey.note].filter(Boolean).join(' · '))}</p></div></details>` : ''}
  <details class="card span-2 case-extra"><summary>更多详情</summary>
  <div class="row mt8">${countBtn('后台作业', 'jobs', data.jobs.length)}</div></details>
  </div></div>`
@@ -334,6 +352,7 @@ export async function caseView(eid, channel, ref, ok, frame) {
 }
 function bindCaseDraft(resume) {
   bindMeasurements(data)
+  bindStage(data, stageSaved)
   const eid = data.enrollment.id
   bindAssist($('.case-assist'), async id => {
     const next = await get('overview', { eid })

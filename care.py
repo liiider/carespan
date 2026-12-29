@@ -575,6 +575,44 @@ def confirm_note(s, d):
     return confirmed_write(s, 'course-note', d, save)
 
 
+def stage_material(s, d):
+    s.medical()
+    e = s.enrollment(d.get('eid'), False)
+    return found(one(s.db, """SELECT position,title,body,ver FROM stage
+                 WHERE ref=? AND ver=? AND position=?""",
+                     e['program'], e['ver'], integer(d.get('position'))), '本版方案阶段')
+
+
+def confirm_stage(s, d):
+    """只改变在管入组的随访阶段，保留旧标记和依据，不生成任务、计划或诊疗判断。"""
+    s.medical()
+    e, c = s.enrollment(d.get('eid')), s.db
+
+    def save():
+        previous = course.stage_fact(s, e)
+        expected = integer(d.get('previous'), 0) or None
+        require(expected == (previous and previous['档案']) and integer(d.get('ver')) == e['ver'],
+                '随访阶段已更新，请刷新后核对', 409)
+        position = integer(d.get('position'), 0, label='方案阶段') or None
+        require(position != e['stage'] or (position and not previous), '当前阶段没有变化', 409)
+        stage = stage_material(s, d) if position else None
+        date = course.event_time(d.get('occurred'), date_only=True) or day()
+        require(date >= e['started'][:10] and (not previous or date >= previous['生效日期']),
+                '生效日期不能早于入组或上次阶段确认')
+        basis = text(d.get('basis', ''), '确认依据' if position else '撤回原因', 500, bool(position))
+        title = f"第 {position} 阶段 · {stage['title']}" if stage else '撤回阶段标记'
+        prior = f"第 {e['stage']} 阶段 · {e['stage_title']}" if e['stage'] else '未记录'
+        content = f"{e['title']} · 方案 v{e['ver']}\n此前　{prior}\n本次　{title}"
+        doc = record(c, e['id'], '随访阶段', title, content)
+        version = previous['版本'] + 1 if previous else 1
+        course.describe(c, e['id'], doc, date, '医生确认', course.author(c), basis=basis or '医生按随访方案确认',
+                        previous=expected, version=version)
+        c.execute('UPDATE enrollment SET stage=? WHERE id=?', (position, e['id']))
+        return dict(id=doc, version=version, position=position)
+
+    return confirmed_write(s, 'course-stage', d, save)
+
+
 def reextract(s, d):
     s.medical()
     e = s.enrollment(d.get('eid'))
