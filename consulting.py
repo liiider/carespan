@@ -4,7 +4,7 @@ import re
 
 import evidence
 import knowledge
-import model
+import gateway
 import records
 from core import Fault, require
 
@@ -36,7 +36,7 @@ def prepare(s, eid, question, history):
 def reply(prepared, cfg):
     messages, citations, selection = prepared
     try:
-        raw, _ = model.complete(messages, lambda _: None, cfg=cfg)
+        raw, _ = ('', {}) if citations and gateway.cloud(cfg) else gateway.answer(messages, lambda _: None, cfg)
     except Fault:
         if not citations:
             raise Fault('AI 暂不可用，请联系医生', 503)

@@ -67,6 +67,8 @@ export async function openSettings(button) {
   <section id="model-panel" hidden>
     <div class="between model-summary"><b>${data.deployment_mode ? (cloud ? '云托管' : '私有部署') : '模型服务'}</b>
       ${badge(status, data.enabled ? 'good' : '')}</div>
+    <p class="muted mt8">${cloud ? '模型只接收预设问题类别与段落名称。自由提问、历史、资料原文和附件均留在本工作库。' :
+      '仅允许本机或内网地址。启用后可向所选模型发送问题及当前授权的资料摘录，不发送原件。'}</p>
     ${data.fixed ? '' : `<form id="model-settings" autocomplete="off">
       <label class="check-line"><input type="checkbox" name="enabled" ${data.enabled ? 'checked' : ''}>启用模型</label>
       <fieldset class="model-config">
@@ -94,6 +96,13 @@ export async function openSettings(button) {
       const panel = document.createElement('div')
       const cfg = data.profiles[provider]
       panel.innerHTML = fields(provider, cfg)
+      if (cloud) {
+        panel.insertAdjacentHTML('beforeend', `<label class="check-line"><input type="checkbox" name="cloud_counts" ${cfg.cloud_counts ? 'checked' : ''}>
+          <span class="flex">另行允许该模型接收医生待处理数与患者待提交数</span></label>`)
+        for (const input of $$('[name=endpoint], [name=model]', panel)) {
+          input.addEventListener('input', () => { $('[name=cloud_counts]', panel).checked = false })
+        }
+      }
       const clear = $('[name=clear_key]', panel)
       if (clear) {
         const key = $('[name=key]', panel)
@@ -132,6 +141,7 @@ forms['model-settings'] = async (form) => {
   const f = form.elements
   const provider = f.provider.value
   const body = { provider, endpoint: f.endpoint.value, model: f.model.value, key: f.key.value.trim() }
+  if (f.cloud_counts) body.cloud_counts = f.cloud_counts.checked
   if (provider === 'openai') {
     body.reasoning_effort = f.effort.value || null
   } else {

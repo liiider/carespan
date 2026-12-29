@@ -52,6 +52,9 @@ def profile(provider, data, status=400):
     name = data.get('model')
     require(isinstance(name, str) and name.strip() and name.strip().isprintable(), '请填写有效的模型名称', status)
     cfg = {'provider': provider, 'model': name.strip()}
+    if 'cloud_counts' in data:
+        require(type(data['cloud_counts']) is bool, '请明确云端可用范围', status)
+        cfg['cloud_counts'] = data['cloud_counts']
     if provider == 'openai':
         require(data.get('endpoint', OPENAI_ENDPOINT) == OPENAI_ENDPOINT,
                 'OpenAI 只支持官方 HTTPS 地址', status)
@@ -153,6 +156,7 @@ def settings(db_path=None, deployment_mode=None):
 def save_settings(data, db_path=None, deployment_mode=None):
     mode = deployment_mode or ('private' if db_path is not None else 'cloud')
     require(data.get('deployment_mode', mode) == mode, '部署模式由服务端设定')
+    require(mode == 'cloud' or not data.get('cloud_counts'), '私有模式不使用云端取材')
     require(type(data.get('enabled', True)) is bool, '请检查模型开关')
     with store.lock:
         settings = demo_data(db_path=db_path)

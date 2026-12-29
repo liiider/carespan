@@ -28,6 +28,7 @@ import followup
 import inbox
 import library
 import knowledge
+import gateway
 import model
 import model_store
 import programs
@@ -298,8 +299,8 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'chat':
                 require(post, '请提交提问', 405)
                 cfg = self.server.provider
-                return chat.respond(s, data, self.emit, engine=partial(model.complete, cfg=cfg),
-                                    selector=partial(model.select_tools, cfg=cfg))
+                return chat.respond(s, data, self.emit, engine=partial(gateway.answer, cfg=cfg),
+                                    selector=partial(gateway.select, cfg=cfg))
             if name in ('original', 'attachment'):
                 require(not post, '下载请求无效', 405)
                 filename, source = library.get_original(s, data) if name == 'original' else care.download(s, data.get('id'))
