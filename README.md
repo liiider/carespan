@@ -24,6 +24,8 @@ python3 -B app.py --db qa-reading --initial blank --port 8978
 
 MD、TXT 直接可用。文本 PDF、DOCX、PPTX 需要按[离线准备](docs/M5技术决策.md)安装独立解析器。每份最大 20 MB。导出可在普通编辑器中打开，原件须另选。请只使用虚构且获准的材料。
 
+在「医生助手」或进入某患者的在管项目打开「AI 助手」，点名问“请查《门诊笔记》原文，外院材料需要核对什么？”。在待办里点「补充要求」填同一句，再点「起草回复」。展开「原文参考」能核对同一版本。核对手册时，服务端还会沿目录检查关联章节、续表和脚注，缺页或冲突会标出。患者不能查询这些文件。
+
 ## 体验两位虚构患者
 
 需要 Python 3.9+、带 FTS5 的 SQLite 和现代浏览器。核心程序仅用 Python 标准库。在本项目目录运行下列命令。第一次创建体验库时，终端会打印两条换绑路径，请保留这个窗口。
@@ -86,4 +88,4 @@ python3 -B tests/run_browser.py demo drafts continuity reuse consult workload
 
 前者验证业务、权限、迁移、并发和本机模拟 HTTP 请求。后者需要 Node.js、Playwright 和 Chromium，可用 `PW` 与 `CHROME` 指定模块与可执行文件路径。每组新建独立虚构工作库。截图留在本机 `output/playwright/`。测试不调用付费模型。
 
-上面的六组可直接使用仓库内容。带本机扩展资料时，可运行 `python3 -B tests/run_browser.py` 验证全部 21 组。缺少扩展资料时部分旧 Python 用例会跳过。微信真机、目标模型和医生实际评阅另行验证，详见[开发进度](docs/开发进度.md)。
+上面的六组可直接使用仓库内容。带本机扩展资料时，可运行 `python3 -B tests/run_browser.py` 验证全部 24 组。缺少扩展资料时部分旧 Python 用例会跳过。缺少独立本机解析环境时 `formats` 也会列出跳过。微信真机、目标模型和医生实际评阅另行验证，详见[开发进度](docs/开发进度.md)。
