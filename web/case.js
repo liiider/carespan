@@ -28,6 +28,7 @@ import {
 } from './ui.js'
 import { launch, manage } from './followup.js'
 import { timeline, projectTodos } from './inbox.js'
+import { courseBoard } from './course.js'
 import { openDrawer } from './chat.js'
 import { kinds, stopped, groupRecords, recordList, showDocument } from './records.js'
 let data,
@@ -105,7 +106,7 @@ function detailBody() {
   const records = groupRecords(data)
   const active = e.state === '在管'
   const recorded = new Map()
-  for (const x of data.observations)
+  for (const x of [...data.course.readings.filter(x => x.category === '医生确认'), ...data.observations])
     if (!recorded.has(x.key) && data.metrics.some((m) => m.key === x.key)) recorded.set(x.key, x)
   const stage = data.stages.find((x) => x.position === e.stage)
   return `<div class="detail-inner patient-detail-body">
@@ -114,22 +115,21 @@ function detailBody() {
  <div class="row">${button('case-ai', icon('assistant', 17) + 'AI 助手')}${active ? launch(e.id) : ''}${active ? button('end-care', '结束入组', 'btn danger') : ''}</div></div>
  <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>已评估 <b>${recorded.size}/${data.metrics.length}</b></span></div>
 </section>
- <section class="plan-board"><div><h2>当前阶段计划</h2><p class="muted">基于方案 v${e.ver}</p></div>${stage ? badge('阶段 ' + stage.position + ' · ' + stageName(e), 'good') : badge('尚无阶段计划')}</section>
+ ${courseBoard(data)}
+ ${stage ? `<section class="plan-board"><div><h2>当前阶段计划</h2><p class="muted">基于方案 v${e.ver}</p></div>${badge('阶段 ' + stage.position + ' · ' + stageName(e), 'good')}</section>` : ''}
  <div class="case-grid">
  ${projectTodos(data.todos)}
- <section class="card span-2">${head('决策与依据', data.decisions.length)}
- ${data.decisions.length ? `${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}` : empty('尚无阶段计划')}</section>
- <section class="card span-2">${head('随访计划')}<p class="muted">${esc(journey?.plan || '暂无随访安排。')}</p></section>
+ ${data.decisions.length ? `<section class="card span-2">${head('决策与依据', data.decisions.length)}
+ ${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}</section>` : ''}
  <section class="card span-2">${head('观测指标', data.metrics.length, active ? button('reextract', '重新抽取', 'btn small') : '')}
  <p class="muted">有记录 ${recorded.size} 项 · 未记录 ${data.metrics.length - recorded.size} 项</p>
- <div class="obs-grid">${data.metrics.map((m) => `<div><span>${esc(m.label)}</span><b>${esc(recorded.get(m.key)?.value ?? '—')} <small>${esc(recorded.get(m.key)?.unit ?? m.unit)}</small></b></div>`).join('') || empty('暂无指标配置')}</div></section>
+ ${data.metrics.length ? `<details class="mt8" ${data.metrics.length <= 6 ? 'open' : ''}><summary>查看所有指标</summary><div class="obs-grid">${data.metrics.map((m) => `<div><span>${esc(m.label)}</span><b>${esc(recorded.get(m.key)?.value ?? '—')} <small>${esc(recorded.get(m.key)?.unit ?? m.unit)}</small></b></div>`).join('')}</div></details>` : ''}</section>
  <section class="card">${head('近期任务', data.tasks.length, `<div class="row">${data.assessments.length ? countBtn('测评记录', 'assessments', data.assessments.length) : ''}${countBtn('查看全部', 'tasks')}</div>`)}<div id="recent-tasks"></div></section>
  <section class="card">${head('最近档案', records.length, countBtn('查看全部', 'documents'))}<p class="muted">共 ${data.documents.length} 份来源</p>${recordList(records.slice(0, 5), true) || empty('暂无档案文档')}</section>
  <details class="card span-2"><summary>方案阶段 · 共 ${data.stages.length} 个</summary>
  <ol class="case-stages">${data.stages.map((x) => `<li class="${x.position === e.stage ? 'here' : ''}">${esc(x.title)}</li>`).join('')}</ol></details>
- <section class="card span-2">${head('患者旅程', journey ? 1 : 0)}
- ${journey ? `<p class="muted">${esc(journey.version || '版本未记录')} · 基于方案 v${e.ver} · 关键信息 ${journey.key_info} · 已溯源 ${journey.traced}</p>
- <div class="journey-step"><b>${stageName(e)}</b><p class="muted">${e.snapshot ? '' : esc([journey.source, journey.note].filter(Boolean).join(' · '))}</p></div>` : '<p class="muted">患者旅程为空</p>'}</section>
+ ${journey ? `<details class="card span-2"><summary>患者旅程</summary><p class="muted mt8">${esc(journey.version || '版本未记录')} · 基于方案 v${e.ver} · 关键信息 ${journey.key_info} · 已溯源 ${journey.traced}</p>
+ <div class="journey-step"><b>${stageName(e)}</b><p class="muted">${esc([journey.source, journey.note].filter(Boolean).join(' · '))}</p></div></details>` : ''}
  <details class="card span-2 case-extra"><summary>更多详情</summary>
  <div class="row mt8">${countBtn('后台作业', 'jobs', data.jobs.length)}</div></details>
  </div></div>`
@@ -166,7 +166,7 @@ function recentTasks() {
     .slice(0, 5)
   $('#recent-tasks').innerHTML =
     `<p class="muted">显示 ${visible.length} / ${data.tasks.length} 项 · ${count ? '逾期 ' + count + ' 项' : '暂无逾期'}</p>
- ${pills(['全部', '已逾期', '已终止', '嘱托', '患教', '问卷', '量表', '报告'], taskFilter, 'filter-task')}${tasks(visible)}`
+ ${pills(['全部', '已逾期', '已终止', '嘱托', '患教', '问卷', '量表', '报告', '监测记录'], taskFilter, 'filter-task')}${tasks(visible)}`
 }
 actions['filter-task'] = (b) => {
   taskFilter = b.dataset.key
@@ -182,6 +182,8 @@ actions['case-task'] = async (b) => {
     `<p class="subtle">${esc(t.due)} · ${kinds[t.kind]} · ${taskState(t)}${t.revision ? ' · v' + t.revision : ''}</p>
  ${terminated(t) ? `<p class="muted mt8">${esc(t.terminated)} ${esc(t.termination_reason)}</p>` : ''}
  ${t.payload.questions?.map((q, i) => `<section class="summary-card"><b>${i + 1}. ${esc(q.label)}</b><p>${q.options.map((o) => esc(o.label)).join(' / ')}</p>${t.response ? `<p>回答　${esc(t.response[i].answer)}</p>` : ''}</section>`).join('') || `<p class="prose space">${format(t.payload.body)}</p>`}
+ ${t.payload.fields?.map(x => `<p>${esc(x.label)} · ${esc(x.unit)}</p>`).join('') || ''}
+ ${t.kind === 'monitor' && t.response ? t.response.map(r => `<p>${esc(r.observed)}　${esc(r.label)}　${esc(r.answer)}</p>`).join('') : ''}
  ${manage(t, !terminated(t) && data.enrollment.state === '在管')}`,
   )
 }

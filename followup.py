@@ -5,6 +5,7 @@ import re
 import secrets
 
 import care
+import course
 import inbox
 from catalog import j, one, rows, scalar
 from core import Scope, choice, date_string, day, found, integer, require, stamp, text
@@ -58,7 +59,9 @@ def create(s, d, *, supplement=False):
         title, payload, ref, revision = (parent[k] for k in ('title', 'payload', 'asset', 'revision'))
     else:
         kind = d.get('kind')
-        if kind == 'report':
+        if kind == 'monitor':
+            title, payload, ref, revision = course.snapshot(s, d)
+        elif kind == 'report':
             title = text(d.get('title') or '上传报告', '标题', 160)
             payload, ref, revision = {}, None, None
         else:
@@ -116,6 +119,14 @@ def change_link(s, d, *, revoke=False):
 def public_task(c, name, d, cookie):
     token = d.get('token')
     require(isinstance(token, str) and re.fullmatch(r'[A-Za-z0-9_-]{43}', token), CLOSED, 410)
+    if name == 'task-receipt':
+        # 仅供同一页面在响应丢失时恢复。网址本身无法换取任何历史资料。
+        device = care.binding(c, cookie)
+        key = care.digest(text(d.get('request_id'), '请求编号', 80))
+        saved = scalar(c, """SELECT 1 FROM task_link l JOIN enrollment e ON e.id=l.eid AND e.member=l.member
+            WHERE token_hash=? AND l.member=? AND request_hash=? AND submitted_by=? AND consumed_at IS NOT NULL
+            AND e.state='在管' AND l.expires>?""", care.digest(token), device['member'], key, device['id'], stamp())
+        return {'state': 'submitted' if saved else 'unknown'}
     link = one(c, """SELECT l.id,l.task,l.member,l.eid,l.expires,t.allow_upload FROM task_link l
         JOIN task t ON t.id=l.task AND t.eid=l.eid JOIN enrollment e ON e.id=l.eid AND e.member=l.member
         WHERE l.token_hash=? AND l.expires>? AND l.consumed_at IS NULL AND l.revoked_at IS NULL
@@ -124,9 +135,10 @@ def public_task(c, name, d, cookie):
     require(link, CLOSED, 410)
     # 链接只定位任务，微信预览、转发或清除凭证后不能据此读取题面。
     require(cookie, '请用建档时的设备打开，或联系医生更换绑定。', 401)
-    require(scalar(c, """SELECT 1 FROM device_binding WHERE token_hash=? AND member=?
+    binding = scalar(c, """SELECT id FROM device_binding WHERE token_hash=? AND member=?
                        AND last_seen IS NOT NULL AND revoked IS NULL AND expires>?""",
-                   care.digest(cookie), link['member'], stamp()), CLOSED, 410)
+                     care.digest(cookie), link['member'], stamp())
+    require(binding, CLOSED, 410)
     owner = ('task_link', str(link['id']), link['member'], link['eid'])
     scope = Scope(c, None, bound_member=link['member'])
     t = scope.task(link['task'])
@@ -141,7 +153,7 @@ def public_task(c, name, d, cookie):
     files = selected_files(d)
     require(bool(files) == bool(t['allow_upload']), '请上传所需报告' if t['allow_upload'] else '本次随访无需附件')
     care.submission(scope, {**d, 'id': t['id']}, via_link=True)
-    saved = promote(c, owner, files, 'task:' + str(t['id']), task=t['id'])
+    saved = promote(c, owner, files, 'task:' + str(t['id']), task=t['id'], dates=d.get('file_dates', {}))
     alerts = json.loads(scalar(c, 'SELECT alerts FROM assessment WHERE task=? AND eid=?', t['id'], t['eid']) or '[]')
     reasons = ['随访提交'] + (['测评提醒'] if alerts else []) + (['新报告'] if saved else [])
     answers = scope.task(t['id'])['response']
@@ -149,8 +161,10 @@ def public_task(c, name, d, cookie):
     inbox.enqueue(c, t['eid'], link['member'], 'task:' + str(t['id']), t['title'], summary[:300],
                   reasons, task=t['id'], priority=bool(alerts))
     now = stamp()
-    changed = c.execute("""UPDATE task_link SET consumed_at=? WHERE id=? AND consumed_at IS NULL
-                           AND revoked_at IS NULL AND expires>?""", (now, link['id'], now))
+    recovery = care.digest(text(d['request_id'], '请求编号', 80)) if 'request_id' in d else None
+    changed = c.execute("""UPDATE task_link SET consumed_at=?,submitted_by=?,request_hash=?
+                           WHERE id=? AND consumed_at IS NULL AND revoked_at IS NULL AND expires>?""",
+                        (now, binding, recovery, link['id'], now))
     require(changed.rowcount, CLOSED, 410)
     return {'state': 'submitted'}
 
@@ -180,16 +194,19 @@ def selected_files(d):
     return ids
 
 
-def promote(c, owner, files, author, *, task=None):
+def promote(c, owner, files, author, *, task=None, dates=None):
     saved = []
     eid = owner[3]
+    require(isinstance(dates, dict) and set(dates) <= {str(fid) for fid in files}, '报告日期与附件不符')
     for fid in files:
+        occurred = course.event_time(dates.get(str(fid)), date_only=True)
         item = one(c, f"""SELECT name,mime,body FROM staged_file WHERE {OWNER}
                        AND id=? AND consumed=0 AND expires>?""", *owner, fid, stamp())
         require(item, '附件不可用，请重新上传')
         aid = c.execute("""INSERT INTO attachment(owner,eid,name,mime,body,created) VALUES(?,?,?,?,?,?)""",
                         (author, eid, item['name'], item['mime'], item['body'], stamp())).lastrowid
-        care.record(c, eid, '报告', item['name'], '患者上传报告', task=task, file=aid)
+        doc = care.record(c, eid, '报告', item['name'], '患者上传报告', task=task, file=aid)
+        course.describe(c, eid, doc, occurred, '原始资料', '患者', basis='患者上传，内容未解析')
         saved.append(aid)
         c.execute("UPDATE staged_file SET consumed=1,body=X'' WHERE id=?", (fid,))
     if owner[0] == 'task_link':
@@ -213,9 +230,9 @@ def consultation(c, key, member, name, d):
     source = 'handoff:' + care.digest(j([key, request or [question, summary, files]]))
     if scalar(c, 'SELECT 1 FROM todo WHERE source_key=?', source):
         return {'state': 'received'}
-    hid = c.execute("""INSERT INTO handoff(eid,member,question,summary,created) VALUES(?,?,?,?,?)""",
-                    (eid, member, question, summary, stamp())).lastrowid
-    saved = promote(c, owner, files, 'handoff:' + str(hid))
+    hid = c.execute("""INSERT INTO handoff(eid,member,question,summary,created,occurred) VALUES(?,?,?,?,?,?)""",
+                    (eid, member, question, summary, stamp(), course.event_time(d.get('occurred')))).lastrowid
+    saved = promote(c, owner, files, 'handoff:' + str(hid), dates=d.get('file_dates', {}))
     c.execute('UPDATE handoff SET files=? WHERE id=?', (j(saved), hid))
     inbox.enqueue(c, eid, member, source, '主动提问', summary, ['患者转交'] + (['新报告'] if saved else []),
                   handoff=hid)

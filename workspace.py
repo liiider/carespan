@@ -11,7 +11,7 @@ from programs import save_program
 from care import EXPERIENCE, add_member, dispatch, join, submission
 from core import ARCHIVE_PROGRAM, DEMO_MOBILE, DOCTOR, DOCTOR_DEFAULTS, Scope, member_code, phone_owner, stamp
 
-SCHEMA_VERSION = '4'
+SCHEMA_VERSION = '5'
 SNAPSHOT = {'来源': '虚构成员旅程', '旅程版本': 'v7', '关键信息': 4, '已溯源': 4,
             '说明': '阶段与推荐来自预设资料，问卷结果不改变阶段。'}
 PROTECTED = ('member', 'enrollment', 'task', 'document', 'attachment', 'conversation', 'message', 'notice',
@@ -62,7 +62,7 @@ def check_database(c):
 
 def schema_version(c):
     version = scalar(c, "SELECT value FROM meta WHERE key='schema'")
-    if version not in ('1', '2', '3', SCHEMA_VERSION):
+    if version not in ('1', '2', '3', '4', SCHEMA_VERSION):
         raise RuntimeError('本地库版本不匹配，请保留旧库并选择新的工作库名')
     return version
 
@@ -111,10 +111,19 @@ def upgrade_v4(c):
     c.execute('INSERT INTO document SELECT * FROM temp.old_document')
     c.execute('DROP TABLE temp.old_document')
     c.execute("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='document'", (seq,))
-    for statement in schema.split('-- v4 followup')[1].split(';'):
+    for statement in schema.split('-- v4 followup')[1].split('-- v5 course')[0].split(';'):
         if statement.strip():
             c.execute(statement)
     c.execute("UPDATE meta SET value='4' WHERE key='schema'")
+
+
+def upgrade_section(c, version):
+    schema = (HERE / 'schema.sql').read_text(encoding='utf-8')
+    section = schema.split(f'-- v{version} ')[1].partition('\n')[2].split('-- v' + str(version+1) + ' ')[0]
+    for statement in section.split(';'):
+        if statement.strip():
+            c.execute(statement)
+    c.execute("UPDATE meta SET value=? WHERE key='schema'", (str(version),))
 
 
 def upgrade(c):
@@ -131,7 +140,10 @@ def upgrade(c):
         c.execute('PRAGMA defer_foreign_keys=ON')
         if version in ('1', '2'):
             upgrade_v3(c)
-        upgrade_v4(c)
+        if int(version) < 4:
+            upgrade_v4(c)
+        for target in range(max(5, int(version) + 1), int(SCHEMA_VERSION) + 1):
+            upgrade_section(c, target)
         check_database(c)
     except BaseException:
         c.execute('ROLLBACK TO upgrade_schema')
@@ -148,8 +160,12 @@ def compare_originals(original, upgraded):
     tables = PROTECTED + ('sessions', 'challenge')
     if version != '1':
         tables += ('journey_state',)
-    if version == '3':
+    if int(version) >= 3:
         tables += ('invite', 'invite_receipt', 'device_binding')
+    if int(version) >= 4:
+        tables += ('task_link', 'staged_file', 'handoff', 'followup_plan', 'todo', 'todo_action')
+    if int(version) >= 5:
+        tables += ('document_detail', 'reading', 'write_receipt')
     for table in tables:
         before = original.execute(f'SELECT * FROM {table} ORDER BY rowid')
         columns = ','.join('"' + field[0].replace('"', '""') + '"' for field in before.description)
@@ -185,7 +201,7 @@ def migrate(path):
 
 
 def demo_scopes(c):
-    return Scope(c, DOCTOR), Scope(c, phone_owner(DEMO_MOBILE))
+    return Scope(c, DOCTOR, legacy_qa=True), Scope(c, phone_owner(DEMO_MOBILE), legacy_qa=True)
 
 
 def create_case(c, program):

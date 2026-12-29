@@ -1,6 +1,6 @@
 import { badge, button, esc, fmtDate, icon, modal, url } from './ui.js'
 
-export const kinds = { survey: '问卷', scale: '量表', instruction: '嘱托', article: '患教', report: '报告' }
+export const kinds = { survey: '问卷', scale: '量表', instruction: '嘱托', article: '患教', report: '报告', monitor: '监测记录' }
 export const stopped = (task, enrollment) =>
   !task.submitted &&
   !!(task.terminated || task.termination_reason || (enrollment && enrollment.state !== '在管'))
@@ -50,7 +50,10 @@ export function recordList(items, doctor = false) {
 export function showDocument(x) {
   modal(
     x.kind + ' · ' + fmtDate(x.created),
-    `<p class="muted">${esc(x.created)}</p><div class="prose space">${esc(x.kind === '随访记录' ? x.content : x.headline)}</div>
+    `<p class="muted">${esc(x.created)} 登记${x.occurred ? ' · ' + esc(x.occurred) + ' 发生' : ''}</p>
+ <p class="muted mt8">${esc([x.category, x.author, x.basis, x.version && 'v' + x.version, x.superseded && '已有新版'].filter(Boolean).join(' · '))}</p>
+ <div class="prose space">${esc(['随访记录','监测记录'].includes(x.kind) ? x.content : x.headline)}</div>
+ ${x.kind === '随访记录' && !x.superseded && x.category ? button('write-note', '修正记录', 'btn space', `data-eid="${x.eid}" data-previous="${x.id}"`) : ''}
  ${x.file ? `<a class="btn space" href="${url('attachment', { id: x.file })}">${icon('download')}下载原件</a>` : ''}`,
     'small',
   )

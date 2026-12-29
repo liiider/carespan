@@ -10,6 +10,32 @@ from test_m2_m3 import BoundCase, PDF, SURVEY
 
 
 class Facts(BoundCase):
+    def test_personal_notes_and_values_are_not_legacy_records(self):
+        self.doctor('metrics-save', dict(ref=self.plan['ref'], metrics=[
+            dict(key='A', label='数值', unit='U', type='number', enabled=1, position=1)]))
+        self.doctor('course-note', dict(eid=self.eid, content='数值：7 U', confirmed=True, request_id='secret'))
+        with closing(connect(self.path)) as c, c:
+            old = Scope(c, 'qa-family')
+            c.execute('UPDATE member SET family=? WHERE id=1', (old.owner,))
+            self.assertEqual(len(care.overview(Scope(c, DOCTOR), {'eid': self.eid})['observations']), 1)
+            historical = care.overview(old, {'eid': self.eid})
+            self.assertEqual(historical['documents'], [])
+            self.assertEqual(historical['observations'], [])
+
+    def test_lost_response_can_only_recover_a_receipt_for_this_request_and_device(self):
+        item = self.create()
+        url = '/api/public/task-receipt'
+        request = dict(token=item['link'].split('/')[-1], request_id='recover')
+        self.assertEqual(self.call(url, request, self.cookie)[0], {'state': 'unknown'})
+        self.write(item, dict(answers={'q1': 0}, request_id='recover'))
+        self.assertEqual(self.call(url, request, self.cookie)[0], {'state': 'submitted'})
+        self.assertEqual(self.call(url, dict(request, request_id='wrong'), self.cookie)[0], {'state': 'unknown'})
+        _, other = self.patient('小宁')
+        self.assertEqual(self.call(url, request, other)[0], {'state': 'unknown'})
+        self.check_link(item, 410)
+        self.consult('unbind')
+        self.call(url, request, self.cookie, 401)
+
     def context(self, question, tools=(), patient=False, eid=None):
         with closing(connect(self.path)) as c:
             actor = Scope(c, None, 1) if patient else Scope(c, DOCTOR)
@@ -78,3 +104,91 @@ class Facts(BoundCase):
         self.assertIn('次日确认原件', chosen)
         self.assertNotIn('第二个答复', chosen)
         self.assertNotIn('不要串入', chosen)
+
+    def test_a_c_doctor_entry_sources_revisions_and_private_scope(self):
+        item = self.create(kind='report', title='术后复查')
+        file = self.write(item, PDF, upload=True)['id']
+        self.write(item, dict(files=[file], file_dates={str(file): day(-4)}))
+        self.consult('handoff', confirmed=True, question='下次要带哪些纸质材料？', occurred=day(-2))
+        self.act('public_reply', content='另一事项答复', visible_to_patient=True)
+        self.act('public_reply', id=2, content='这次先核对原件', visible_to_patient=True)
+        self.act('schedule_next', id=2, content='核对原件第二页', due=day(2))
+        data = dict(eid=self.eid, content='已核对出院小结', occurred=day(-1), confirmed=True,
+                    request_id='visit', source_document=1, todo=2)
+        self.doctor('course-note', dict(data, confirmed=False), 400)
+        row = self.doctor('course-note', data)
+        self.assertEqual(self.doctor('course-note', data), row)
+        self.doctor('course-note', dict(data, content='尝试重复请求改写'), 409)
+        timeline = self.doctor('person?id=1')['timeline']
+        for kind, when, category in [('随访记录', day(-1), '医生确认'), ('患者转交', day(-2), '患者自述'),
+                                     ('报告', day(-4), '原始资料')]:
+            event = next(x for x in timeline if x['kind'] == kind)
+            self.assertEqual(event['at'][:10], when)
+            self.assertEqual(event['registered'][:10], day())
+            self.assertEqual(event['category'], category)
+        note = next(x for x in timeline if x['kind'] == '随访记录')
+        self.assertEqual(note['document'], row['id'])
+        self.assertEqual(note['content'], data['content'])
+        self.assertIn('张医生', note['author'])
+        with closing(connect(self.path)) as c, c:
+            doc = Scope(c, DOCTOR)
+            doc_id, _ = care.save_note(doc, self.eid, '助手经医生核对的记录')
+        notes = self.doctor('person?id=1')['timeline']
+        self.assertTrue(any(x.get('document') == doc_id for x in notes))
+        facts = self.context('最近病程变化、转交问题、医生记录及原始资料')
+        for word in ['纸质材料', '已核对出院小结', '助手经医生核对的记录', '核对原件第二页', '未解析']:
+            self.assertIn(word, j(facts))
+        detail = self.doctor('todo?id=2')['course']
+        self.assertIn('这次先核对原件', j(detail))
+        self.assertNotIn('另一事项答复', j(detail))
+        self.assertNotIn('RAW-PRIVATE', j([facts, detail]))
+        corrected = dict(data, request_id='rev', previous=row['id'], content='已核对出院资料与页码')
+        self.assertEqual(self.doctor('course-note', corrected)['version'], 2)
+        self.doctor('course-note', dict(corrected, request_id='stale'), 409)
+        self.assertNotIn(data['content'], j(self.context('近期病程变化')))
+        self.assertIn(data['content'], j(self.doctor('person?id=1')['timeline']))
+        new_eid, _ = self.patient('小宁')
+        self.doctor('course-note', dict(data, eid=new_eid, request_id='cross'), 404)
+        self.assertNotIn('纸质材料', j(self.context('近期病程变化、转交问题', eid=new_eid)))
+        self.assertNotIn('已核对出院', j(self.context('最近病程、指标和资料', patient=True)))
+
+    def test_b_monitoring_snapshot_missing_comparison_and_review(self):
+        metric = dict(key='before', label='晨间自测', unit='mmol/L', type='number', enabled=1, position=1)
+        self.doctor('metrics-save', dict(ref=self.plan['ref'], metrics=[metric]))
+        config = self.doctor('monitor-fields?eid=' + str(self.eid))
+        first = self.create(kind='monitor', title='居家记录', fields=config)
+        self.doctor('metrics-save', dict(ref=self.plan['ref'], metrics=[dict(metric, unit='新单位')]))
+        self.doctor('followup-create', dict(eid=self.eid, confirmed=True, kind='monitor', fields=config), 409)
+        self.assertEqual(self.check_link(first)['payload']['fields'][0]['unit'], 'mmol/L')
+        reading = dict(key='before', observed=day(-2) + 'T08:01', value='6.1')
+        for bad in [dict(reading, key='unknown'), dict(reading, value='inf'),
+                    dict(reading, observed=day(1)), dict(reading, value=''), dict(reading, unit='篡改')]:
+            self.write(first, {'readings': [bad]}, 400)
+        self.write(first, {'readings': [dict(reading, observed=day(-1) + 'T07:50', value='5.9'), reading,
+                                       dict(reading, observed=day(-3) + 'T08:00', value='', missing='当日未测')]})
+        overview = self.doctor('overview?eid=' + str(self.eid))
+        readings = overview['course']['readings']
+        self.assertEqual([r['value'] for r in readings], ['5.9', '6.1', None])
+        self.assertTrue(all(r['unit'] == 'mmol/L' and r['category'] == '患者自述' for r in readings))
+        self.assertEqual(overview['observations'], [])
+        self.assertEqual(len(self.doctor('workbench')['todos']), 1)
+        facts = j(self.context('监测数据最近有什么变化？缺什么？'))
+        for term in ['6.1', '5.9', 'mmol/L', '当日未测', '患者自述', day(-2), day(-1)]:
+            self.assertIn(term, facts)
+        edit = dict(eid=self.eid, id=readings[0]['id'], value='5.8', basis='电话核对抄录', confirmed=True,
+                    request_id='check-value')
+        other, _ = self.patient('小宁')
+        self.doctor('reading-review', dict(edit, eid=other), 404)
+        self.doctor('reading-review', dict(edit, confirmed=False), 400)
+        saved = self.doctor('reading-review', edit)
+        self.assertEqual(self.doctor('reading-review', edit), saved)
+        self.doctor('reading-review', dict(edit, request_id='another'), 409)
+        course = self.doctor('todo?id=1')['course']
+        self.assertEqual(course['readings'][0]['category'], '医生确认')
+        self.assertEqual(course['readings'][0]['value'], '5.8')
+        self.assertIn('电话核对抄录', j(course))
+        self.assertEqual(self.sql('SELECT value FROM reading WHERE id=?', readings[0]['id']), '5.9')
+        timeline = self.doctor('person?id=1')['timeline']
+        self.assertIn('5.9', j(timeline))
+        self.assertIn('5.8', j(timeline))
+        self.assertNotIn('电话核对抄录', j(self.context('监测指标记录', patient=True)))

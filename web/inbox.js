@@ -20,11 +20,17 @@ export function timeline(person) {
     <select id="course-project" aria-label="按入组筛选">${options([['', '全部入组'], ...person.enrollments.map(x =>
       [x.id, x.title + ' · ' + x.started.slice(0, 10) + ' #' + x.id])])}</select></div>
     <ol>${person.timeline.map(x => `<li data-eid="${x.eid}">
-      <small>${esc(x.at || '时间待核对')} · ${esc(x.program)} · #${x.eid}</small>
-      <div class="row"><b>${esc(x.kind)}</b>${x.kind === '患者回复' ? visibility(x) : x.kind === '内部备注' ? locked : badge(x.status || '待核对')}
+      <small>${esc(x.occurred || '发生时间待补充')} · ${esc(x.program)} · #${x.eid}</small>
+      <div class="row"><b>${esc(x.kind)}</b>${badge(x.category, x.category === '医生确认' ? 'good' : x.category === 'AI 提取待核对' ? 'warn' : '')}
+      ${x.kind === '患者回复' ? visibility(x) : x.kind === '内部备注' ? locked : x.status && x.status !== x.category ? badge(x.status) : ''}
+      ${x.superseded ? badge('已修正') : ''}
       ${x.todo ? openTodo(x.todo, '查看详情') : ''}
       ${x.file ? `<a href="${docLink(x.file)}">下载原件</a>` : ''}</div>
-      <p>${esc(x.content)}</p>${x.registered ? `<small>${x.registered} 登记</small>` : ''}</li>`).join('')}</ol>
+      <p>${esc(x.content)}</p>
+      <small>${esc([x.author, x.version && 'v' + x.version, x.basis, x.document && '档案 ' + x.document,
+        x.registered && x.registered !== x.occurred && x.registered + ' 登记'].filter(Boolean).join(' · '))}</small>
+      ${x.document ? button('source-doc', '查看档案', 'plain', `data-eid="${x.eid}" data-id="${x.document}"`) : ''}
+      ${x.source_document ? button('source-doc', '查看依据', 'plain', `data-eid="${x.eid}" data-id="${x.source_document}"`) : ''}</li>`).join('')}</ol>
     <p class="muted" id="no-events" hidden>暂无病程记录</p></section>`
 }
 
@@ -55,7 +61,7 @@ function source(item) {
     ${item.summary ? `<p class="muted mt8">摘要　${esc(item.summary)}</p>` : ''}` :
     `<h3>${esc(item.title)} ${badge(kinds[t.kind])} ${t.revision ? badge('v' + t.revision) : ''}</h3>
     ${t.response?.length ? t.response.map((r, i) =>
-      `<p class="mt8">${i + 1}. ${esc(r.label)}　<b>${esc(r.answer)}</b></p>`).join('') : esc(item.summary)}
+      `<p class="mt8">${r.observed ? esc(r.observed.slice(0,16)) + ' · ' : (i + 1) + '. '}${esc(r.label)}　<b>${esc(r.answer)}</b></p>`).join('') : esc(item.summary)}
     ${score ? `<p class="mt8"><b>${score.score} 分 · ${esc(score.band)}</b></p>
       <p class="danger">${esc(score.alerts.join('、'))}</p>` : ''}
     <details class="mt8"><summary>派发内容与转发记录</summary>

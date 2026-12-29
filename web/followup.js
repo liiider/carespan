@@ -29,7 +29,7 @@ actions['start-followup'] = async b => {
     <div class="form-grid">${field('任务日期', 'due', date, 'required', 'date')}
     ${field('截止时间', 'expires', expiry(date), 'required', 'datetime-local')}</div>
     <label class="field"><span>任务类型</span><select name="kind">${options([
-      ['survey', '单题问卷'], ['scale', '标准量表'], ['article', '患教阅读'], ['instruction', '医生嘱托'], ['report', '仅上传报告'],
+      ['survey', '单题问卷'], ['monitor', '居家监测'], ['scale', '标准量表'], ['article', '患教阅读'], ['instruction', '医生嘱托'], ['report', '仅上传报告'],
     ], scheduled ? 'instruction' : 'survey')}</select></label>
     <div id="content-fields" class="stack"></div>
     <label id="upload-toggle" class="check-line"><input name="allow_upload" type="checkbox">同时要求上传报告</label>
@@ -37,6 +37,26 @@ actions['start-followup'] = async b => {
     ${foot('生成随访链接')}</form>`)
   const f = $('#create-followup')
   const inputs = f.elements
+  async function monitor() {
+    const target = $('#monitor-fields')
+    if (!target) return
+    const id = inputs.eid.value
+    f.metrics = []
+    target.textContent = id ? '正在读取项目指标…' : '请先选择患者和项目'
+    if (!id) return
+    try {
+      const fields = await get('monitor-fields', { eid: id })
+      if (!target.isConnected || inputs.eid.value !== id) return
+      f.metrics = fields
+      target.innerHTML = fields.length ? '<b>收集哪些指标？</b><p class="muted">患者可一次填写多次测量。</p>' +
+        fields.map((m, i) => `<label class="check-line"><input type="checkbox" name="measurement" value="${i}" ${fields.length === 1 ? 'checked' : ''}>
+          ${esc(m.label)} ${esc(m.unit)}${m.type === 'enum' ? ' · ' + esc(m.options.join(' / ')) : ''}</label>`).join('')
+        : '请先在随访方案的「观测指标」中添加并启用所需项目。'
+    } catch (e) {
+      if (target.isConnected) target.textContent = e.message
+    }
+  }
+  inputs.eid.onchange = monitor
   const hint = () => {
     const report = inputs.kind.value === 'report'
     $('#upload-toggle').hidden = report
@@ -45,16 +65,18 @@ actions['start-followup'] = async b => {
   function change() {
     const k = inputs.kind.value
     const matches = library.filter(x => x.kind === k && ['已发布', '启用'].includes(x.state))
-    const title = k === 'report' ? '上传报告' : scheduled ? '随访提醒' : ''
+    const title = k === 'report' ? '上传报告' : k === 'monitor' ? '居家监测记录' : scheduled ? '随访提醒' : ''
     $('#content-fields').innerHTML = ['scale', 'article'].includes(k)
       ? `<label class="field"><span>选择内容</span><select required name="version">${options([
         ['', matches.length ? '请选择' : '暂无可用内容'], ...matches.map(x => [x.ref + ':' + x.current, x.title + ' · v' + x.current]),
       ], '')}</select></label><div id="edition-preview"></div>`
       : field('标题', 'title', title, 'required maxlength="160"') +
-        (k === 'instruction' ? area('嘱托内容', 'body', scheduled?.content || '', 'required rows="4" maxlength="3000"') :
+        (k === 'monitor' ? '<div id="monitor-fields"></div>' :
+          k === 'instruction' ? area('嘱托内容', 'body', scheduled?.content || '', 'required rows="4" maxlength="3000"') :
           k === 'survey' ? field('题目', 'question', '', 'required maxlength="500"') +
             area('选项（每行一个）', 'choices', '', 'required rows="3"') : '')
     hint()
+    if (k === 'monitor') monitor()
   }
   inputs.due.onchange = () => { if (inputs.due.value) inputs.expires.value = expiry(inputs.due.value) }
   inputs.allow_upload.onchange = hint
@@ -80,6 +102,10 @@ actions['start-followup'] = async b => {
 
 forms['create-followup'] = async f => {
   const d = values(f)
+  if (d.kind === 'monitor') {
+    d.fields = new FormData(f).getAll('measurement').map(i => f.metrics[i])
+    if (!d.fields.length) throw new Error('请勾选需要收集的指标')
+  }
   if (d.version) [d.ref, d.ver] = d.version.split(':')
   if (d.choices) d.options = d.choices.split('\n').map(x => x.trim()).filter(Boolean)
   const result = await post('followup-create', { ...d, confirmed: true, eid: f.elements.eid.value,

@@ -1,0 +1,281 @@
+"""在单次入组内组织有来源的记录、实测序列和变化。跨入组只供医生主动回看。"""
+import datetime as dt
+import json
+import re
+from collections import defaultdict
+
+from catalog import j, one, rows, scalar
+from core import (confirmed_write, date_string, day, found, integer, number, objects,
+                  require, stamp, text)
+
+
+def event_time(value, *, date_only=False):
+    """保留原有精度。未知时间不从登记时间推算。"""
+    if value in (None, ''):
+        return None
+    value = text(value, '发生时间', 19)
+    if len(value) == 10:
+        result = date_string(value)
+    else:
+        require(not date_only and re.fullmatch(r'\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?', value), '请检查发生时间')
+        try:
+            result = dt.datetime.fromisoformat(value).isoformat(' ', timespec='seconds')
+        except ValueError:
+            require(False, '请检查发生时间')
+    require(result <= stamp(), '发生时间不能晚于现在')
+    return result
+
+
+def author(c):
+    return scalar(c, "SELECT value FROM meta WHERE key='doctor_name'") or '医生'
+
+
+def describe(c, eid, document, occurred, category, who, *, basis='', source=None, todo=None,
+             previous=None, version=1, legacy_visible=False):
+    c.execute("""INSERT INTO document_detail(document,eid,occurred,category,author,basis,
+                 source_document,todo,previous,version,legacy_visible) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+              (document, eid, occurred, category, who, basis, source, todo, previous, version, legacy_visible))
+
+
+def monitor_fields(s, d):
+    s.medical()
+    e = s.enrollment(d.get('eid'))
+    metrics = rows(s.db, """SELECT key,label,type,unit,options FROM metric
+        WHERE ref=? AND enabled AND type IN ('number','text','enum') ORDER BY position,rowid""", e['program'])
+    for m in metrics:
+        m['options'] = list(dict.fromkeys(x.strip() for x in re.split(r'[\n,，、;；|]', m['options'] or '') if x.strip()))
+        m['unit'] = m['unit'] or ''
+    return [m for m in metrics if m['type'] != 'enum' or m['options']]
+
+
+def snapshot(s, d):
+    requested = objects(d.get('fields'), '监测项目')
+    known = {m['key']: m for m in monitor_fields(s, d)}
+    fields = []
+    for field in requested:
+        key = text(field.get('key'), '监测项目编号', 100)
+        require(key in known and field == known[key], '监测项目已变化，请重新核对', 409)
+        fields.append(known.pop(key))
+    require(len(fields) <= 20, '一次最多收集 20 种指标')
+    return text(d.get('title') or '居家监测记录', '标题', 160), {'fields': fields}, None, None
+
+
+def parse_value(metric, raw):
+    if isinstance(raw, (float, int)) and not isinstance(raw, bool):
+        raw = str(raw)
+    value = text(raw, metric['label'], 500 if metric['type'] == 'text' else 100)
+    if metric['type'] == 'number':
+        require(re.fullmatch(r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)', value), '请填写有效的' + metric['label'] + '数值')
+        number(value, metric['label'])
+    if metric['type'] == 'enum':
+        require(value in metric['options'], '请按原始选项填写' + metric['label'])
+    return value
+
+
+def patient_readings(task, data):
+    fields = {x['key']: x for x in task['payload']['fields']}
+    incoming = objects(data.get('readings'), '监测记录')
+    require(len(incoming) <= 100, '一次最多提交 100 条记录')
+    readings, seen = [], set()
+    for row in incoming:
+        key = text(row.get('key'), '指标', 100)
+        require(key in fields and set(row) <= {'key', 'observed', 'value', 'missing'}, '请按本次要求填写')
+        field = fields[key]
+        observed = event_time(row.get('observed'))
+        require(observed and (key, observed) not in seen, '请填写测量时间，同一指标和时间不要重复')
+        seen.add((key, observed))
+        missing = text(row.get('missing', ''), '未测原因', 200, True)
+        raw = row.get('value')
+        require((raw in (None, '')) == bool(missing), '请填写测量结果或说明未测原因')
+        value = None if missing else parse_value(field, raw)
+        answer = '未测 · ' + missing if missing else (value + ' ' + field['unit']).strip()
+        readings.append(dict(key=key, observed=observed, value=value, missing=missing,
+                             label=field['label'], unit=field['unit'], answer=answer))
+    require({x['key'] for x in readings} == set(fields), '每个项目都需要填写结果或未测原因')
+    return sorted(readings, key=lambda x: x['observed'])
+
+
+def save_readings(c, task, doc, readings, created):
+    fields = {x['key']: x for x in task['payload']['fields']}
+    for r in readings:
+        c.execute("""INSERT INTO reading(eid,document,metric,value,missing,observed,created,author,basis,category)
+                     VALUES(?,?,?,?,?,?,?,'患者','监测任务填报','患者自述')""",
+                  (task['eid'], doc, j(fields[r['key']]), r['value'], r['missing'], r['observed'], created))
+
+
+def review(s, d):
+    s.medical()
+    eid = s.enrollment(d.get('eid'))['id']
+    c = s.db
+    def apply():
+        old = found(one(c, """SELECT r.* FROM reading r JOIN document d ON d.id=r.document AND d.eid=r.eid
+                    WHERE r.id=? AND r.eid=?""", integer(d.get('id')), eid), '监测记录')
+        require(not scalar(c, 'SELECT 1 FROM reading WHERE previous=?', old['id']), '这条记录已有新版，请刷新核对', 409)
+        reason = text(d.get('basis'), '核对依据', 500)
+        metric = json.loads(old['metric'])
+        value = parse_value(metric, d.get('value', old['value']))
+        observed = event_time(d.get('observed', old['observed']))
+        require(observed, '请补充测量时间')
+        version = old['version'] + 1
+        rid = c.execute("""INSERT INTO reading(eid,document,metric,value,observed,created,author,basis,category,
+                          previous,version) VALUES(?,?,?,?,?,?,?,?,'医生确认',?,?)""",
+                        (eid, old['document'], old['metric'], value, observed, stamp(), author(c),
+                         reason, old['id'], version)).lastrowid
+        return {'id': rid, 'version': version}
+    return confirmed_write(s, 'reading-review', d, apply)
+
+
+def series(c, eid, *, all_versions=False):
+    readings = rows(c, """SELECT r.*,n.id AS superseded,d.task,b.id AS todo
+                    FROM reading r JOIN document d ON d.id=r.document AND d.eid=r.eid
+                    LEFT JOIN todo b ON b.task=d.task AND b.eid=r.eid
+                    LEFT JOIN reading n ON n.previous=r.id AND n.eid=r.eid
+                    WHERE r.eid=? AND (? OR n.id IS NULL)
+                    ORDER BY r.observed DESC,r.id DESC""", eid, all_versions)
+    for r in readings:
+        r.update(json.loads(r.pop('metric')))
+    return readings
+
+
+def changes(readings):
+    groups = defaultdict(list)
+    for r in readings:
+        if r['observed'] and r['category'] != 'AI 提取待核对':
+            groups[(r['key'], r['label'], r['unit'], r['type'])].append(r)
+    result = []
+    for values in groups.values():
+        def point(x):
+            return {k: x[k] for k in ('id', 'observed', 'document', 'category', 'value', 'version', 'missing')}
+        first = values[0]
+        result.append(dict(label=first['label'], unit=first['unit'], current=point(first),
+                           previous=point(values[1]) if len(values) > 1 else None))
+    return result
+
+
+def documents(c, eid):
+    return rows(c, """SELECT d.*,f.name AS filename,x.author,x.occurred,x.category,x.basis,
+                x.source_document,x.previous,coalesce(x.version,1) AS version,n.document AS superseded,
+                coalesce(x.todo,b.id) AS todo
+                FROM document d LEFT JOIN attachment f ON f.id=d.file AND f.eid=d.eid
+                LEFT JOIN document_detail x ON x.document=d.id AND x.eid=d.eid
+                LEFT JOIN document_detail n ON n.previous=d.id AND n.eid=d.eid
+                LEFT JOIN todo b ON b.eid=d.eid AND (b.task=d.task OR f.owner='handoff:'||b.handoff)
+                WHERE d.eid=? ORDER BY d.id DESC""", eid)
+
+
+def issues(c, eid):
+    """每次入站一条，不按附件数或问卷派生文档数计数。"""
+    return rows(c, """SELECT t.id AS todo,t.title,t.task,t.handoff,t.summary,t.state,t.created,t.next_due,
+                    t.priority,t.reasons,h.question,h.occurred,k.kind AS task_kind,k.response,
+                    k.revision,a.score,a.band,a.alerts
+                    FROM todo t JOIN enrollment e ON t.eid=e.id AND t.member=e.member
+                    LEFT JOIN handoff h ON h.id=t.handoff AND h.eid=t.eid AND h.member=t.member
+                    LEFT JOIN task k ON k.id=t.task AND k.eid=t.eid
+                    LEFT JOIN assessment a ON a.task=k.id AND a.eid=t.eid
+                    WHERE t.eid=? ORDER BY t.created DESC,t.id DESC""", eid)
+
+
+def overview(s, eid, plans, focus=None, *, docs=None):
+    s.medical()
+    s.enrollment(eid, False)
+    c = s.db
+    items = issues(c, eid)
+    for item in items:
+        for key in ('reasons', 'response', 'alerts'):
+            item[key] = json.loads(item[key] or '[]')
+        if item['task_kind'] == 'monitor':
+            item['response'] = []  # 数值及修正统一从 reading 取
+            item['summary'] = '已提交监测记录'
+    chosen = None
+    if focus is not None:
+        chosen = found(next((x for x in items if x['todo'] == focus), None), '待办')
+    if docs is None:
+        docs = documents(c, eid)
+    latest = [d for d in docs if not d['superseded']]
+    latest.sort(key=lambda x: (x['occurred'] or x['created'] or '', x['id']), reverse=True)
+    notes = [d for d in latest if d['kind'] == '随访记录']
+    reports = [d for d in latest if d['kind'] == '报告']
+    feedback = rows(c, """SELECT a.id,a.todo,a.content,a.created,a.visible_to_patient,b.title
+        FROM todo_action a JOIN todo b ON b.eid=a.eid AND b.id=a.todo
+        WHERE a.eid=? AND a.kind='public_reply' AND (? IS NULL OR a.todo=?)
+        ORDER BY a.id DESC LIMIT 12""", eid, focus, focus)
+    outstanding = [x for x in items if x['state'] != '已办结']
+    pending = rows(c, """SELECT id,title,due,kind FROM task WHERE eid=? AND submitted IS NULL
+                    AND terminated IS NULL AND termination_reason IS NULL ORDER BY due,id""", eid)
+    readings = series(c, eid)
+    missing = []
+    for r in readings:
+        if r['category'] == 'AI 提取待核对':
+            missing.append(dict(text=r['label'] + '的提取结果待医生核对', document=r['document']))
+        elif r['missing']:
+            missing.append(dict(text=r['observed'] + ' ' + r['label'] + '未测 · ' + r['missing'], document=r['document']))
+    for report in reports:
+        if not report['occurred']:
+            missing.append(dict(text='报告日期待补充', document=report['id']))
+        if not any(x['source_document'] == report['id'] for x in notes):
+            missing.append(dict(text='报告内容未解析，请核对原件', document=report['id']))
+    for x in outstanding:
+        if x['state'] == '待补充':
+            comment = scalar(c, """SELECT content FROM todo_action WHERE todo=? AND eid=? AND kind='complete'
+                                ORDER BY id DESC LIMIT 1""", x['todo'], eid)
+            missing.append(dict(text=(comment or '待补充') + ' · ' + (x['next_due'] or '') + ' 跟进', todo=x['todo']))
+    if not (items or notes or reports or readings):
+        missing.append(dict(text='暂无可核对的个案记录'))
+    # 比较本次和上次同题记录。不同题面不推断变化。
+    comparisons = []
+    current = chosen or (items[0] if items else None)
+    if current and current['response']:
+        prior = [x for x in items if x['todo'] < current['todo'] and x['task_kind'] == current['task_kind']
+                 and x['title'] == current['title'] and x['revision'] == current['revision']]
+        for answer in current['response']:
+            prev = next(((item, r) for item in prior for r in item['response']
+                         if r['label'] == answer['label'] and r['key'] == answer['key']), None)
+            if prev:
+                old, value = prev
+                comparisons.append(dict(label=answer['label'], unit='',
+                    previous=dict(value=value['answer'], observed=old['created'], todo=old['todo'], category='患者自述'),
+                    current=dict(value=answer['answer'], observed=current['created'], todo=current['todo'], category='患者自述')))
+    return dict(focus=chosen, recent=items[:8], open=outstanding, pending=pending, notes=notes,
+                reports=reports, readings=readings, changes=changes(readings) + comparisons, feedback=feedback,
+                plans=plans, missing=missing, count=len(items))
+
+
+def model_facts(data, *, monitor_only=False):
+    """只取可核实的片段和来源指针。原件、内部备注、未确认候选和被修正的旧值不进生成上下文。"""
+    def item(x):
+        fact = {'回执': x['todo'], '登记时间': x['created'], '事项': x['title'], '处理状态': x['state']}
+        if x['question']:
+            fact.update(患者转交原话=x['question'], 发生时间=x['occurred'] or '待补充', 患者确认摘要=x['summary'])
+        else:
+            fact.update(任务=x['task'], 提交摘要=x['summary'])
+            if x['response']:
+                fact['患者作答'] = [{'题目': r['label'], '选择': r['answer']} for r in x['response'][:12]]
+            if x['score'] is not None:
+                fact.update(原版计分=x['score'], 量表版本=x['revision'], 分级=x['band'], 提醒=x['alerts'])
+        return fact
+
+    result = {'监测序列': [{'来源档案': r['document'], '版本': r['version'], '测量时间': r['observed'],
+            '登记时间': r['created'], '字段': r['label'], '单位': r['unit'], '记录': r['value'],
+            '来源': r['category'], '依据': r['basis'], '未测原因': r['missing']}
+            for r in data['readings'] if r['category'] != 'AI 提取待核对'][:24],
+              '上次以来的变化': data['changes'][:12], '待补充与待核实': data['missing'][:12]}
+    if monitor_only:
+        return result
+    if data['focus']:
+        result['本次待办'] = item(data['focus'])
+    result['近期病程'] = [item(x) for x in data['recent'] if x != data['focus']][:6]
+    result['医生待处理数'] = len(data['open'])
+    result['患者待提交数'] = len(data['pending'])
+    result['患者待提交任务'] = data['pending'][:10]
+    result['未解决事项'] = [item(x) for x in data['open'] if x != data['focus']][:5]
+    result['随访记录'] = [{'档案': x['id'], '版本': x['version'], '发生时间': x['occurred'] or '待补充',
+                     '登记时间': x['created'], '依据档案': x['source_document'], '核对依据': x['basis'],
+                     '来源': x['category'] or '旧记录待核对', '原文': x['content'][:1500]} for x in data['notes'][:5]]
+    reports = sorted(data['reports'], key=lambda x: bool(data['focus'] and x['todo'] == data['focus']['todo']), reverse=True)
+    result['原始资料'] = [{'档案': x['id'], '回执': x['todo'], '报告日期': x['occurred'] or '待补充',
+                     '收到时间': x['created'], '状态': '已收到，内容未解析'} for x in reports[:10]]
+    result['对应反馈'] = [{'回执': x['todo'], '反馈编号': x['id'], '登记时间': x['created'],
+                     '已公开': bool(x['visible_to_patient']), '医生回复': x['content'][:1000]}
+                     for x in data['feedback'][:6]]
+    result['个人随访安排'] = data['plans'] or '未查到已登记的个人随访安排'
+    return result

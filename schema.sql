@@ -107,3 +107,34 @@ CREATE VIEW legacy_task AS SELECT t.* FROM task t
 CREATE VIEW legacy_document AS SELECT d.* FROM document d
     WHERE NOT EXISTS(SELECT 1 FROM task_link l WHERE l.task=d.task)
       AND NOT EXISTS(SELECT 1 FROM attachment a WHERE a.id=d.file AND a.owner LIKE 'handoff:%');
+
+-- v5 course
+CREATE TABLE document_detail(
+    document INTEGER PRIMARY KEY REFERENCES document, eid INTEGER NOT NULL REFERENCES enrollment,
+    occurred TEXT, category TEXT NOT NULL, author TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '',
+    source_document INTEGER REFERENCES document, todo INTEGER REFERENCES todo,
+    previous INTEGER UNIQUE REFERENCES document, version INTEGER NOT NULL DEFAULT 1,
+    legacy_visible INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX detail_eid ON document_detail(eid,occurred);
+ALTER TABLE handoff ADD COLUMN occurred TEXT;
+ALTER TABLE task_link ADD COLUMN submitted_by INTEGER REFERENCES device_binding;
+ALTER TABLE task_link ADD COLUMN request_hash TEXT;
+CREATE TABLE reading(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, eid INTEGER NOT NULL REFERENCES enrollment,
+    document INTEGER NOT NULL REFERENCES document, metric TEXT NOT NULL, value TEXT, missing TEXT,
+    observed TEXT, created TEXT NOT NULL, author TEXT NOT NULL, basis TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('患者自述','医生确认','AI 提取待核对')),
+    previous INTEGER UNIQUE REFERENCES reading, version INTEGER NOT NULL DEFAULT 1,
+    CHECK(value IS NOT NULL OR length(missing)>0));
+CREATE INDEX reading_eid ON reading(eid,observed);
+CREATE INDEX reading_document ON reading(document,eid);
+CREATE TABLE write_receipt(
+    owner TEXT NOT NULL, operation TEXT NOT NULL, request TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, result TEXT NOT NULL, created TEXT NOT NULL,
+    PRIMARY KEY(owner,operation,request));
+DROP VIEW legacy_document;
+CREATE VIEW legacy_document AS SELECT d.* FROM document d
+    WHERE d.kind!='监测记录'
+      AND NOT EXISTS(SELECT 1 FROM document_detail x WHERE x.document=d.id AND x.legacy_visible=0)
+      AND NOT EXISTS(SELECT 1 FROM task_link l WHERE l.task=d.task)
+      AND NOT EXISTS(SELECT 1 FROM attachment a WHERE a.id=d.file AND a.owner LIKE 'handoff:%');

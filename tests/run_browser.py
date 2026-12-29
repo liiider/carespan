@@ -17,7 +17,9 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-SUITES = {'loop': 'empty', 'm1': 'empty', 'm05': 'pending', 'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
+DIGITAL = ('course',)
+SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
+          'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
 
 
 def mock_answer(messages, write, cfg):
@@ -50,12 +52,14 @@ def run(name, output):
         path = Path(folder) / (Path(folder).name + '.sqlite3')
         workspace.initialize(path, SUITES[name])
         provider = None if name == 'm1' else {'model': 'qa-m0-mock'}
-        with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop')) as server:
+        with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop', *DIGITAL)) as server:
             print(name, path.stem, flush=True)
             worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
             worker.start()
             try:
                 artifacts = ROOT / 'output/playwright/ux-polish' if name == 'loop' else output / name
+                if name in DIGITAL:
+                    artifacts = ROOT / 'output/playwright/digital' / name
                 script = 'e2e_loop' if name == 'loop' else name
                 env = dict(os.environ, TEST_PORT=str(server.server_port), ARTIFACTS=str(artifacts),
                            CARESPAN_CATALOG=str(CATALOG_ROOT))
@@ -67,7 +71,7 @@ def run(name, output):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('suites', nargs='*', help='loop m1 m05 m0 views management browser，默认依次运行七组')
+    parser.add_argument('suites', nargs='*', help=' '.join(SUITES) + '，默认依次运行全部组')
     args = parser.parse_args()
     if not set(args.suites).issubset(SUITES):
         parser.error('不支持的浏览器脚本')

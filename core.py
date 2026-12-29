@@ -90,6 +90,22 @@ def day(offset=0):
     return (dt.datetime.now(ZONE).date() + dt.timedelta(days=offset)).isoformat()
 
 
+def confirmed_write(s, operation, data, action):
+    """在同一写事务内执行，凭相同请求重试只返回原结果。调用处先核对目标范围。"""
+    s.medical()
+    require(data.get('confirmed') is True, '请核对后确认')
+    request = text(data.get('request_id'), '请求编号', 80)
+    fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    key = (s.owner, operation, request)
+    saved = one(s.db, 'SELECT * FROM write_receipt WHERE owner=? AND operation=? AND request=?', *key)
+    if saved:
+        require(saved['fingerprint'] == fingerprint, '请求内容已改变，请重新确认', 409)
+        return json.loads(saved['result'])
+    result = action()
+    s.db.execute('INSERT INTO write_receipt VALUES(?,?,?,?,?,?)', (*key, fingerprint, j(result), stamp()))
+    return result
+
+
 def date_string(value):
     try:
         return dt.date.fromisoformat(str(value)).isoformat()
@@ -150,6 +166,7 @@ class Scope:
     db: object
     owner: str
     bound_member: int = None
+    legacy_qa: bool = False
 
     def __post_init__(self):
         # 固定咨询仅接受绑定的单一成员，不能叠加家庭或医生权限。

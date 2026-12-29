@@ -1,5 +1,5 @@
 import { esc } from './common.js'
-import { taskBody, picker, attachments } from './patient-forms.js'
+import { taskBody, picker, attachments, monitorForm } from './patient-forms.js'
 import { icon } from './icons.js'
 
 const root = document.querySelector('#entry')
@@ -151,7 +151,8 @@ async function task() {
   main(`${identity(t)}<h1>${esc(t.title)}</h1>
     <div class="task-info">${future ? t.due + ' 开始' : '截止 ' + deadline}</div>
     <form id="single-task" autocomplete="off">
-      ${t.kind === 'report' ? '' : taskBody(t)}
+      ${t.kind === 'monitor' ? '<div id="measurements"></div><button class="text-action" id="add-time" type="button">＋ 再填一次测量</button>' :
+        t.kind === 'report' ? '' : taskBody(t)}
       ${reading ? '<label class="check-line space"><input type="checkbox" name="read" required>我已阅读</label>' : ''}
       ${t.allow_upload ? `<section class="card report-picker"><h2>上传报告</h2>
         <p>${esc(t.upload_hint)}</p><small>图片或 PDF，每份不超过 20 MB</small>
@@ -159,10 +160,11 @@ async function task() {
       ${errorLine}<button class="btn primary wide" type="submit" ${future ? 'disabled' : ''}>提交给${esc(doctor)}</button>
     </form>${contact(t)}`, 'single')
   const form = root.querySelector('form')
+  const readings = t.kind === 'monitor' && monitorForm(form, t.payload.fields)
   const button = form.querySelector('[type=submit]')
   const alert = form.querySelector('.error')
-  const uploads = t.allow_upload && attachments(body => request('public/task-upload', { token, ...body }),
-    busy => { button.disabled = busy || future; alert.hidden = true }, failure)
+  const uploads = t.allow_upload ? attachments(body => request('public/task-upload', { token, ...body }),
+    busy => { button.disabled = busy || future; alert.hidden = true }, failure) : null
   function expire() {
     const left = Date.parse(t.expires.replace(' ', 'T') + '+08:00') - Date.now()
     if (left <= 0) return finishTask(false)
@@ -175,6 +177,8 @@ async function task() {
     uploads?.clear()
   }
   let uncertain = false
+  const request_id = crypto.randomUUID()
+  const wasSaved = async () => (await request('public/task-receipt', { token, request_id })).state === 'submitted'
   form.onsubmit = e => {
     e.preventDefault()
     if (button.disabled) return
@@ -187,17 +191,23 @@ async function task() {
       const files = uploads ? [...uploads.items.keys()] : []
       form.inert = true
       try {
-        if (uncertain) await readTask()
-        await request('public/task-submit', { token, files, answers, read: reading && answers.read === 'on' })
+        if (uncertain) {
+          if (await wasSaved()) return finishTask(true)
+          await readTask()
+        }
+        const file_dates = Object.fromEntries(files.map(id => [id, uploads.items.get(id).date || '']))
+        await request('public/task-submit', { token, request_id, files, file_dates, answers, readings: readings ? readings() : undefined,
+          read: reading && answers.read === 'on' })
         finishTask(true)
       } catch (error) {
         if (error.status) throw error
         uncertain = true
         try {
+          if (await wasSaved()) return finishTask(true)
           await readTask()
           uncertain = false
         } catch (check) {
-          if (check.status === 410) return finishTask(false)
+          if ([401, 410].includes(check.status)) return failure(check)
           throw new Error('连接中断，请联网后重试')
         }
         throw new Error('尚未提交，请重试')

@@ -1,7 +1,8 @@
 import json
 import re
+import course
 
-from inbox import current_plan, public_progress
+from inbox import current_plan, plans, public_progress
 from care import observed_values
 from catalog import one, rows, scalar
 from core import day, stamp
@@ -96,7 +97,7 @@ def project_list(s):
 
 
 def task_facts(tasks, question, patient):
-    kinds = {'survey': '问卷', 'scale': '量表', 'article': '患教', 'instruction': '嘱托', 'report': '报告'}
+    kinds = {'survey': '问卷', 'scale': '量表', 'article': '患教', 'instruction': '嘱托', 'report': '报告', 'monitor': '监测记录'}
     active, stopped, done = [], [], []
     for t in tasks:
         if t['submitted'] is not None:
@@ -186,12 +187,16 @@ def inventory(s, e, q, trace, tools):
         return project_list(s)
     eid, c = e['id'], s.db
     direct = SURVEY.search(q) or 'get_record_entry' in tools
+    if (REPORT.search(q) or REPLY.search(q)) and not re.search('问卷|量表|选项|题目', q):
+        direct = False
     archive = re.search('档案|文档|原始资料|记录来源', q)
     dispatch_query = direct and re.search('派发|下发|发给|发放|发送|分发', q)
     counts = re.search('待办|待处理|待交|待提交|未交|未处理|任务|完成|打卡|逾期|终止', q)
     wants_task = bool(counts or (TASKS.search(q) and not re.search('文章|文献|问卷|阶段目标|方案原文', q)))
     wants_journey = s.doctor and (PATH.search(q) or 'get_patient_journey' in tools)
-    wants_profile = (direct or archive or wants_task or wants_journey or 'get_patient_profile' in tools or
+    review = s.doctor and re.search('病程|变化|转交|患者问题|原始资料|医生记录|随访记录|医生确认|个案摘要|未解决|未处理|最近情况|近期情况|待处理|起草|草拟|上次以来|患者.{0,5}问了|上次记录|最近的记录|患者近况|病史|病情摘要', q)
+    monitor = s.doctor and re.search('监测|自测|测量|数值|指标|趋势|血糖|血压|体重', q)
+    wants_profile = (review or monitor or direct or archive or wants_task or wants_journey or 'get_patient_profile' in tools or
                      re.search('观测|测评|指标|血压|血糖|体重|报告|作业|入组日', q))
 
     def read_profile():
@@ -219,6 +224,21 @@ def inventory(s, e, q, trace, tools):
             result['个人复诊预约'] = '本项目未查到已登记的个人复诊预约日期'
         if FOLLOW.search(q) and not wants_journey and not re.search('文章|患教|文献|知识库', q):
             result['个人随访安排'] = current_plan(c, eid) if s.doctor else '未查到已登记的个人随访安排'
+        if review or monitor or (s.doctor and REPORT.search(q)):
+            data = course.overview(s, eid, plans(c, eid))
+            count = len(data['open'])
+            if REPLY.search(q) or REPORT.search(q):
+                scope, date, ambiguous = match_progress(c, eid, q)
+                receipts = {x['receipt'] for x in scope['statuses']}
+                data['feedback'] = [x for x in data['feedback'] if x['todo'] in receipts and not ambiguous]
+                if date or REPORT.search(q) or '回执' in q:
+                    for key in ('reports', 'recent', 'open'):
+                        data[key] = [x for x in data[key] if x['todo'] in receipts]
+                    if not review:
+                        data.update(notes=[], missing=[], readings=[], changes=[])
+            result.update(course.model_facts(data, monitor_only=bool(monitor and not review)))
+            if '医生待处理数' in result:
+                result['医生待处理数'] = count
         if ((s.bound_member is not None and re.search('随访|安排|计划', q)) or
                 ((s.doctor or s.bound_member is not None) and (REPLY.search(q) or REPORT.search(q) or STATUS.search(q)))):
             progress, _, ambiguous = match_progress(c, eid, q)

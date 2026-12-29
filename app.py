@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import care
 import chat
+import course
 import evidence
 import followup
 import inbox
@@ -59,6 +60,7 @@ READ = {
     'overview': care.overview,
     'task': care.task_detail,
     'recipients': followup.recipients,
+    'monitor-fields': course.monitor_fields,
     'todo': inbox.detail,
     'threads': chat.list_threads,
     'thread': chat.thread,
@@ -85,6 +87,8 @@ WRITE = {
     'link-mark': followup.change_link,
     'link-revoke': partial(followup.change_link, revoke=True),
     'todo-act': inbox.act,
+    'course-note': care.confirm_note,
+    'reading-review': course.review,
     'reextract': care.reextract,
     'submit': care.submission,
     'upload': care.attach,
@@ -182,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def public_api(self, name, url):
         post = self.command == 'POST'
-        if (name, post) in (('task', False), ('task-upload', True), ('task-submit', True)):
+        if (name, post) in (('task', False), ('task-upload', True), ('task-submit', True), ('task-receipt', True)):
             data = self.request_data(url, LIMIT if name == 'task-upload' else 65536)
             with closing(connect(self.server.db_path)) as c, c:
                 c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
@@ -279,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({'ok': True}, cookie=cookie_name+'='+result['token']+'; '+path)
                 return
             owner = owner_for(c, role, token)
-            s = Scope(c, owner)
+            s = Scope(c, owner, legacy_qa=self.server.legacy_qa)
             if name == 'model-settings':
                 s.medical()
                 if self.server.fixed_provider is not None:

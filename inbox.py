@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 
+import course
 from catalog import j, one, rows, scalar
 from core import choice, date_string, day, found, hydrate, integer, require, stamp, text
 
@@ -123,6 +124,7 @@ def detail(s, d):
         UNION ALL SELECT created,'转交',question,NULL FROM handoff WHERE eid=?
         ORDER BY created DESC LIMIT 8""", eid, eid)
     item['plans'] = plans(c, eid)
+    item['course'] = course.overview(s, eid, item['plans'], tid)
     return item
 
 
@@ -206,29 +208,60 @@ def timestamp(value):
 
 
 def timeline(s, mid):
+    """只在医生主动打开患者详情时跨入组。按发生时间排列，缺失时明确回退到登记时间。"""
     s.medical()
-    # 仅在医生主动打开患者详情时跨入组查询。个案与助手不调用这里。
-    events = rows(s.db, """WITH events(eid,at,kind,content,todo,file,status,seq) AS (
-        SELECT t.eid,t.submitted,'随访提交',t.title,b.id,NULL,b.state,t.id
-        FROM task t LEFT JOIN todo b ON b.task=t.id AND b.eid=t.eid WHERE t.submitted IS NOT NULL
-        UNION ALL SELECT d.eid,d.created,'报告',d.headline,b.id,d.file,b.state,d.id FROM document d
-        JOIN attachment f ON f.id=d.file AND f.eid=d.eid
-        LEFT JOIN todo b ON b.eid=d.eid AND (b.task=d.task OR f.owner='handoff:'||b.handoff)
-        WHERE d.kind='报告'
-        UNION ALL SELECT h.eid,h.created,'患者转交',h.question,b.id,NULL,b.state,h.id
-        FROM handoff h JOIN todo b ON b.handoff=h.id AND b.eid=h.eid
-        UNION ALL SELECT a.eid,a.created,a.kind,a.content,b.id,NULL,b.state,a.id
-        FROM todo_action a JOIN todo b ON b.id=a.todo AND b.eid=a.eid
-        UNION ALL SELECT id,ended,'结案',state,NULL,NULL,state,id FROM enrollment WHERE state!='在管')
-        SELECT x.*,v.title AS program,e.started,a.meta,a.visible_to_patient FROM events x JOIN enrollment e ON e.id=x.eid
-        LEFT JOIN todo_action a ON a.id=x.seq AND a.kind=x.kind AND a.todo=x.todo AND a.eid=x.eid
-        JOIN version v ON v.ref=e.program AND v.ver=e.ver WHERE e.member=?
-        ORDER BY x.at DESC,x.seq DESC""", mid)
-    for x in events:
-        meta = json.loads(x.pop('meta') or '{}')
-        if meta.get('contacted_at'):
-            x['registered'], x['at'] = x['at'], meta['contacted_at']
-        if meta.get('due') or meta.get('next_due'):
-            x['content'] = (meta.get('due') or meta['next_due']) + '　' + x['content']
-        x['kind'] = ACTION.get(x['kind'], x['kind'])
-    return sorted(events, key=lambda x: x['at'] or '', reverse=True)
+    s.member(mid)
+    c = s.db
+    events = []
+    for e in rows(c, """SELECT e.id AS eid,e.started,e.ended,e.state,v.title AS program FROM enrollment e
+                  JOIN version v ON v.ref=e.program AND v.ver=e.ver WHERE e.member=?""", mid):
+        eid = e['eid']
+
+        def add(kind, content, registered, category, *, occurred=None, **fields):
+            events.append(dict(eid=eid, program=e['program'], started=e['started'], kind=kind,
+                               content=content, category=category, registered=registered, occurred=occurred,
+                               at=occurred or registered, **fields))
+
+        for t in rows(c, """SELECT t.*,b.id AS todo,b.state FROM task t
+            LEFT JOIN todo b ON b.task=t.id AND b.eid=t.eid WHERE t.eid=? ORDER BY t.id""", eid):
+            if t['created']:
+                add('发起随访', t['title'], t['created'], '流程事件', occurred=t['created'], task=t['id'], todo=t['todo'])
+            if t['submitted']:
+                answers = json.loads(t['response'] or '[]')
+                label = t['title']
+                if t['kind'] in ('survey', 'scale'):
+                    label += '　' + '、'.join(x['label'] + ' · ' + x['answer'] for x in answers)
+                add('随访提交', label, t['submitted'], '患者自述' if t['kind'] in ('survey', 'scale') else '流程事件',
+                    occurred=t['submitted'], status=t['state'], task=t['id'], todo=t['todo'])
+        for h in issues_for_timeline(c, eid, mid):
+            add('患者转交', h['question'], h['created'], '患者自述', occurred=h['occurred'],
+                todo=h['todo'], status=h['state'], summary=h['summary'])
+        for doc in course.documents(c, eid):
+            if doc['kind'] not in ('随访记录', '报告'):
+                continue
+            category = doc['category'] or ('原始资料' if doc['kind'] == '报告' else '旧记录待核对')
+            add(doc['kind'], doc['headline'] if doc['file'] else doc['content'], doc['created'], category,
+                occurred=doc['occurred'], author=doc['author'], version=doc['version'], basis=doc['basis'],
+                document=doc['id'], source_document=doc['source_document'], superseded=doc['superseded'],
+                todo=doc['todo'], file=doc['file'], status='未解析' if doc['file'] else category)
+        for r in course.series(c, eid, all_versions=True):
+            content = r['label'] + '　' + ((r['value'] + ' ' + r['unit']) if r['value'] is not None else '未测 · ' + r['missing'])
+            add('监测记录', content, r['created'], r['category'], occurred=r['observed'], document=r['document'],
+                version=r['version'], author=r['author'], basis=r['basis'], superseded=r['superseded'], todo=r['todo'])
+        for a in rows(c, """SELECT a.*,b.state FROM todo_action a JOIN todo b
+                      ON b.id=a.todo AND b.eid=a.eid WHERE a.eid=? ORDER BY a.id""", eid):
+            meta = json.loads(a['meta'] or '{}')
+            date = meta.get('due') or meta.get('next_due')
+            content = (date + '　' if date else '') + a['content']
+            add(ACTION[a['kind']], content, a['created'], '流程事件',
+                occurred=meta.get('contacted_at') or a['created'], status=a['state'],
+                author=meta.get('doctor'), todo=a['todo'], visible_to_patient=a['visible_to_patient'])
+        if e['state'] != '在管':
+            add('结案', e['state'], e['ended'], '流程事件', occurred=e['ended'], status=e['state'])
+    return sorted(reversed(events), key=lambda x: (x['at'] or '', x['registered'] or ''), reverse=True)
+
+
+def issues_for_timeline(c, eid, member):
+    return rows(c, """SELECT h.*,b.id AS todo,b.state FROM handoff h
+           JOIN todo b ON b.handoff=h.id AND b.eid=h.eid AND b.member=h.member
+           WHERE h.eid=? AND h.member=? ORDER BY h.id""", eid, member)

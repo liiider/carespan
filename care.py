@@ -8,7 +8,9 @@ import secrets
 import sqlite3
 from pathlib import Path
 
+import course
 import inbox
+from core import confirmed_write
 from catalog import j, one, rows, scalar
 from core import (ARCHIVE_PROGRAM, DOCTOR_DEFAULTS, ENROLL, ZONE, Fault, choice, date_string, day,
                   found, hydrate, integer, job, member_code, notice, require, stamp, text)
@@ -423,6 +425,8 @@ def submission(s, d, *, via_link=False):
     kind, grade_info = task['kind'], None
     if kind in ('survey', 'scale'):
         result, grade_info = grade(task['payload'], d.get('answers'), kind == 'scale')
+    elif kind == 'monitor':
+        result = course.patient_readings(task, d)
     elif kind == 'report':
         result = []
     else:
@@ -439,7 +443,12 @@ def submission(s, d, *, via_link=False):
         c.execute('INSERT INTO assessment(eid,task,asset,revision,score,band,alerts,created) VALUES(?,?,?,?,?,?,?,?)',
                   (eid, tid, task['asset'], task['revision'], grade_info['score'], grade_info['band'],
                    j(grade_info['alerts']), time))
-    if result:
+    if kind == 'monitor':
+        body = '\n'.join(f"{r['observed']}　{r['label']}　{r['answer']}" for r in result)
+        doc = record(c, eid, '监测记录', task['title'], body, task=tid)
+        course.describe(c, eid, doc, result[-1]['observed'], '患者自述', '患者')
+        course.save_readings(c, task, doc, result, time)
+    elif result:
         a = '；'.join(f'题{i}「{v["label"]}」答「{v["answer"]}」' for i, v in enumerate(result, 1))
         b = '；'.join(f'题{i}答「{v["answer"]}」' for i, v in enumerate(result, 1))
         e = s.enrollment(eid)
@@ -467,7 +476,9 @@ def task_view(t, doctor):
 
 def observed_values(c, eid):
     values = []
-    for item in rows(c, 'SELECT * FROM observation WHERE eid=? ORDER BY observed DESC,id DESC', eid):
+    for item in rows(c, """SELECT * FROM observation o WHERE eid=? AND NOT EXISTS
+                (SELECT 1 FROM document_detail n WHERE n.eid=o.eid AND n.previous=json_extract(o.source,'$.document'))
+                ORDER BY observed DESC,id DESC""", eid):
         meta = json.loads(item['source'])
         values.append({**item, 'label': meta['label'], 'unit': meta['unit'], 'source': meta['document']})
     return values
@@ -505,7 +516,7 @@ def extract_observations(s, e, documents):
                 continue
             source = {'document': doc['id'], 'label': metric['label'], 'unit': metric['unit']}
             c.execute('INSERT INTO observation(eid,key,value,observed,source) VALUES(?,?,?,?,?)',
-                      (eid, metric['key'], value, doc['created'], j(source)))
+                      (eid, metric['key'], value, doc.get('occurred') or doc['created'], j(source)))
             count += 1
             seen.add(pair)
     job(c, eid, '指标抽取', {'本地随访记录': len(documents), '新记录': count,
@@ -513,19 +524,52 @@ def extract_observations(s, e, documents):
     return count
 
 
-def save_note(s, eid, body):
+def save_note(s, eid, body, *, occurred=None, **origin):
     s.medical()
     e = s.enrollment(eid)
     body = text(body, '随访记录', 3500)
     docid = record(s.db, eid, '随访记录', body.splitlines()[0][:100], body)
+    course.describe(s.db, eid, docid, occurred, '医生确认', course.author(s.db), **origin)
     doc = one(s.db, 'SELECT id,created,content FROM document WHERE id=? AND eid=?', docid, eid)
+    doc['occurred'] = occurred
     return docid, extract_observations(s, e, [doc])
+
+
+def confirm_note(s, d):
+    s.medical()
+    c, eid = s.db, s.enrollment(d.get('eid'))['id']
+
+    def save():
+        previous = integer(d['previous']) if d.get('previous') else None
+        source = integer(d['source_document']) if d.get('source_document') else None
+        todo = integer(d['todo']) if d.get('todo') else None
+        version = 1
+        if previous:
+            old = found(one(c, """SELECT x.*,doc.id FROM document doc LEFT JOIN document_detail x
+                ON x.document=doc.id AND x.eid=doc.eid WHERE doc.eid=? AND doc.id=? AND doc.kind='随访记录'""",
+                            eid, previous), '上版记录')
+            require(not scalar(c, 'SELECT 1 FROM document_detail WHERE previous=?', previous), '记录已更新，请刷新', 409)
+            version = (old['version'] or 1) + 1
+            source, todo = source or old['source_document'], todo or old['todo']
+        if source:
+            found(one(c, 'SELECT id FROM document WHERE eid=? AND id=?', eid, source), '依据')
+        if todo:
+            found(one(c, 'SELECT id FROM todo WHERE eid=? AND id=?', eid, todo), '待办')
+        occurred = course.event_time(d.get('occurred'))
+        basis = text(d.get('basis', ''), '核对依据', 500, True) or ('核对档案原文' if source else '医生直接记录')
+        doc, _ = save_note(s, eid, d.get('content'), occurred=occurred, source=source, basis=basis,
+                           todo=todo, previous=previous, version=version)
+        return {'id': doc, 'version': version}
+
+    return confirmed_write(s, 'course-note', d, save)
 
 
 def reextract(s, d):
     s.medical()
     e = s.enrollment(d.get('eid'))
-    documents = rows(s.db, "SELECT id,created,content FROM document WHERE eid=? AND kind='随访记录' ORDER BY id", e['id'])
+    documents = rows(s.db, """SELECT d.id,d.created,d.content,x.occurred FROM document d LEFT JOIN document_detail x
+                     ON x.document=d.id AND x.eid=d.eid WHERE d.eid=? AND d.kind='随访记录'
+                     AND NOT EXISTS(SELECT 1 FROM document_detail n WHERE n.previous=d.id) ORDER BY d.id""", e['id'])
     return {'documents': len(documents), 'added': extract_observations(s, e, documents)}
 
 
@@ -548,11 +592,15 @@ def overview(s, d):
     task_list = rows(c, f"""SELECT id,kind,title,due,created,submitted,terminated,termination_reason,asset,revision
              FROM {s.task_table}
              WHERE eid=? ORDER BY due DESC,id DESC""", eid)
-    docs = rows(c, f"""SELECT d.*,f.name AS filename FROM {s.document_table} d LEFT JOIN attachment f ON f.id=d.file AND f.eid=d.eid
+    docs = course.documents(c, eid) if s.doctor else rows(c, f"""SELECT d.*,f.name AS filename FROM {s.document_table} d LEFT JOIN attachment f ON f.id=d.file AND f.eid=d.eid
             WHERE d.eid=? ORDER BY d.id DESC""", eid)
     obs = observed_values(c, eid)
+    if not s.doctor:
+        visible = {x['id'] for x in docs} if s.bound_member is None else set()
+        obs = [x for x in obs if x['source'] in visible]
     data = {'enrollment': e, 'tasks': task_list, 'documents': docs, 'observations': obs, 'today': day()}
     if s.doctor:
+        data['course'] = course.overview(s, eid, inbox.plans(c, eid), docs=docs)
         data.update(todos=inbox.queue(s, eid=eid), metrics=rows(c, 'SELECT * FROM metric WHERE ref=? AND enabled ORDER BY position,rowid', e['program']),
                     jobs=job_history(c, eid), journey=one(c, 'SELECT * FROM journey_state WHERE eid=?', eid),
                     decisions=rows(c, 'SELECT * FROM decision WHERE eid=? ORDER BY id', eid),

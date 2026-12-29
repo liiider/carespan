@@ -115,7 +115,7 @@ def note_operation(s, e, cid, question):
         return '这条随访记录已保存，没有重复写入。', context
     if context.get('channel') != 'note-check':
         return '当前没有待确认的随访记录。请先输入“记录：”和原文。', {'channel': 'notice'}
-    docid, count = save_note(s, e['id'], context['body'])
+    docid, count = save_note(s, e['id'], context['body'], legacy_visible=s.legacy_qa)
     return (f'已保存 1 条随访记录，新增 {count} 项观测值。可在档案文档中核对原文。',
             {'channel': 'note-saved', 'document': docid})
 

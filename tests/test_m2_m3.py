@@ -380,6 +380,7 @@ class Upgrade(unittest.TestCase):
                 with closing(connect(path)) as c, closing(connect(backup)) as old:
                     workspace.compare_originals(old, c)
                     workspace.check_database(c)
-                    self.assertEqual(workspace.schema_version(c), '4')
+                    self.assertEqual(workspace.schema_version(c), workspace.SCHEMA_VERSION)
+                    self.assertGreaterEqual(int(workspace.schema_version(c)), 5)
                     self.assertEqual(scalar(c, 'SELECT allow_upload FROM task'), 0)
                     self.assertEqual(scalar(c, 'SELECT body FROM attachment'), b'\x12\x34\x56')
