@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { chromium } = require(process.env.PW || 'playwright')
 const base = 'http://127.0.0.1:' + Number(process.env.TEST_PORT)
+const patientBase = process.env.TEST_PATIENT_PORT ? 'http://127.0.0.1:' + Number(process.env.TEST_PATIENT_PORT) : base
 const out = process.env.ARTIFACTS
 const checks = [], errors = []
 const interrupted = new WeakMap()
@@ -19,13 +20,13 @@ async function api(p, endpoint, data) {
   return r.json()
 }
 
-async function page(browser, width = 390) {
+async function page(browser, width = 390, origin = base) {
   const p = await browser.newPage({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai', viewport: { width, height: heights[width] } })
   p.setDefaultTimeout(7000)
   p.on('pageerror', err => errors.push(err.message))
   p.on('request', r => {
     const u = new URL(r.url())
-    if (u.origin !== base || u.pathname.startsWith('/api/patient/')) errors.push('意外请求 ' + u.protocol)
+    if (u.origin !== origin || u.pathname.startsWith('/api/patient/')) errors.push('意外请求 ' + u.protocol)
   })
   p.on('console', m => {
     const pathname = new URL(m.location().url || base).pathname
@@ -96,7 +97,7 @@ async function run(test) {
   const browser = await chromium.launch({ headless: true, chromiumSandbox: true, executablePath: process.env.CHROME })
   fs.mkdirSync(out, { recursive: true })
   try {
-    const d = await page(browser, 1350), p = await page(browser)
+    const d = await page(browser, 1350), p = await page(browser, 390, patientBase)
     await d.goto(base + '/doctor')
     await click(d, '登录')
     await d.locator('.workbench').waitFor()
@@ -128,4 +129,4 @@ async function disconnect(p, ...paths) {
     await p.route(base + endpoint, route => route.abort('internetdisconnected'), { times: 1 })
   }
 }
-module.exports = { assert, api, base, click, day, disconnect, loseSubmitResponse, page, register, run, show, snap }
+module.exports = { assert, api, base, patientBase, click, day, disconnect, loseSubmitResponse, page, register, run, show, snap }

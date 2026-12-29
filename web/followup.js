@@ -1,6 +1,6 @@
 import {
   $, actions, area, badge, button, close, confirmAction, esc, field, foot, forms, get, icon, modal,
-  options, post, state, toast, url, values,
+  options, patientUrl, post, state, toast, url, values,
 } from './ui.js'
 
 export function launch(eid = '', plan = '') {
@@ -163,7 +163,7 @@ async function issued(item) {
     modal('已有相同任务', `<a class="btn" href="#case/${item.eid}" data-act="close-case-link">查看个案</a>`, 'small')
     return
   }
-  const url = location.origin + item.link
+  const url = patientUrl(item.link)
   modal('随访链接', `<div class="issued stack">
     <p>截止 ${item.expires.slice(0, 16)}</p>
     <p class="prose">${esc(item.message)}</p>

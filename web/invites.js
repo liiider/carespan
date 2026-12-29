@@ -1,6 +1,6 @@
 import {
   $, actions, badge, button, confirmAction, empty, esc, forms, get, icon,
-  modal, options, post, state, submit, toast,
+  modal, options, patientUrl, post, state, submit, toast,
 } from './ui.js'
 
 const kind = (item) => item.kind === 'register' ? '建档' : '换绑'
@@ -29,14 +29,14 @@ async function copy(text, el) {
   }
 }
 
-actions['consult-copy'] = () => copy(location.origin + '/consult')
+actions['consult-copy'] = () => copy(patientUrl('/consult'))
 actions['invite-copy'] = b => copy($('#invite-link').value, b)
 actions['invite-create'] = async b => {
   const member = b.dataset.member
   const { qrSvg } = await import('./qr.js')
   const item = await post('invite-create', { kind: member ? 'rebind' : 'register', member })
   if (!b.isConnected) return
-  const link = location.origin + item.link
+  const link = patientUrl(item.link)
   modal(member ? '换绑邀请' : '邀请建档', `<div class="invitation">
     ${qrSvg(link)}
     <p class="muted">核对码</p><strong class="pair-code">${item.pair_code}</strong>

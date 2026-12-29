@@ -7,12 +7,12 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import threading
 import time
-import traceback
 import webbrowser
 from collections import OrderedDict, deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from functools import partial
 from html import escape
 from http.cookies import SimpleCookie
@@ -124,6 +124,10 @@ WRITE = {
     'trial': library.trial,
     'thread-create': chat.new_thread,
 }
+
+
+PATIENT_STATIC = frozenset('/' + name for name in (
+    'entry.js', 'entry.css', 'base.css', 'patient-forms.js', 'common.js', 'icons.js', 'consult.js', 'handoff.js'))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -357,6 +361,7 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'home':
                 result['ai'] = public_model(self.server.provider)
                 if s.doctor:
+                    result['patient_port'] = self.server.patient_port
                     result['legacy_qa'] = self.server.legacy_qa
             self.send_json(result)
 
@@ -371,6 +376,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.headers.get('Sec-Fetch-Site') != 'cross-site', '仅支持同源提交', 403)
             url = urlsplit(self.path)
             entry = re.fullmatch(r'/api/(public|consult)/([a-z-]+)', url.path)
+            patient_page = url.path == '/consult' or url.path.startswith(('/invite/', '/t/'))
+            if self.server.patient_only:
+                allowed = (url.path == '/consult' or url.path in PATIENT_STATIC
+                           or re.fullmatch(r'/(?:invite|t)/[A-Za-z0-9_-]{43}', url.path))
+                require(entry or (allowed and self.command == 'GET'), '地址无效', 404)
+            elif self.server.patient_port:
+                require(not entry and not patient_page, '请使用医生提供的患者入口', 404)
             if entry:
                 self.server.limit_requests(self.client_address[0])
                 if entry[1] == 'public':
@@ -382,10 +394,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise Fault('此入口已停用，请联系医生。', 404)
                 return self.api(*match.groups(), url)
             require(self.command == 'GET', '地址无效', 404)
-            if url.path == '/consult' or url.path.startswith(('/invite/', '/t/')):
+            if patient_page:
                 return self.patient_page('entry.html')
             if url.path == '/local-status':
-                return self.send_json(identity(self.server.db_path, self.server.provider, self.server.legacy_qa, self.server.deployment_mode))
+                return self.send_json(identity(self.server.db_path, self.server.provider, self.server.legacy_qa,
+                                               self.server.deployment_mode, self.server.patient_port))
             if url.path in ('/patient', '/patient/') and not self.server.legacy_qa:
                 return self.patient_page('patient-entry.html')
             if url.path in ('/', '/doctor', '/patient', '/doctor/', '/patient/'):
@@ -400,7 +413,8 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.IntegrityError:
             self.error_out('该操作与已有记录冲突，请刷新后重试', 409)
         except Exception:
-            traceback.print_exc()
+            # 异常文本可能带有请求片段、文件路径或访问凭证。
+            print('业务请求处理失败，未记录请求内容。', file=sys.stderr)
             self.error_out('操作失败，请重试', 500)
 
     def error_out(self, reason, status):
@@ -414,6 +428,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    patient_only = False
+    patient_port = None
+
+    def handle_error(self, request, client_address):
+        print('连接处理失败，未记录请求内容。', file=sys.stderr)
+
     @property
     def provider(self):
         try:
@@ -495,22 +515,48 @@ def make_server(path, port, provider=None, *, legacy_qa=False, deployment_mode='
     return server
 
 
+@contextmanager
+def patient_site(service, port):
+    """可选的患者专用回环端口。复用同一服务的入组、短期轮次与撤权处理。"""
+    if port is None:
+        yield None
+        return
+    require(not service.legacy_qa and not service.patient_only and service.patient_port is None,
+            '独立患者入口只用于普通模式')
+    with make_server(service.db_path, port, service.fixed_provider, deployment_mode=service.deployment_mode) as site:
+        site.patient_only = True
+        site.guard, site.rounds = service.guard, service.rounds
+        service.patient_port = site.server_port
+        worker = threading.Thread(target=site.serve_forever, kwargs={'poll_interval': 0.05})
+        worker.start()
+        try:
+            yield site
+        finally:
+            site.shutdown()
+            worker.join()
+            service.patient_port = None
+
+
 def public_model(cfg):
     return {'provider': cfg.get('provider', 'local'), 'model': cfg['model']}
 
 
-def identity(path, provider, legacy_qa=False, deployment_mode='private'):
-    return {'app': 'carespan', 'workspace': Path(path).stem, 'ai': public_model(provider),
+def identity(path, provider, legacy_qa=False, deployment_mode='private', patient_port=None):
+    data = {'app': 'carespan', 'workspace': Path(path).stem, 'ai': public_model(provider),
             'legacy_qa': legacy_qa, 'deployment_mode': deployment_mode}
+    if patient_port:
+        data['patient_port'] = patient_port
+    return data
 
 
-def same_server(path, port, provider=None, legacy_qa=False, deployment_mode='private'):
+def same_server(path, port, provider=None, legacy_qa=False, deployment_mode='private', patient_port=None):
     try:
         with closing(http.client.HTTPConnection('127.0.0.1', port, timeout=2)) as client:
             client.request('GET', '/local-status')
             res = client.getresponse()
             return res.status == 200 and json.loads(res.read(512)) == identity(
-                path, provider or model.demo_configuration(db_path=path, deployment_mode=deployment_mode), legacy_qa, deployment_mode)
+                path, provider or model.demo_configuration(db_path=path, deployment_mode=deployment_mode),
+                legacy_qa, deployment_mode, patient_port)
     except (OSError, http.client.HTTPException, ValueError):
         return False
 
@@ -527,6 +573,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description='随桥 CareSpan · 医患随访')
     parser.add_argument('--port', type=int, default=8976)
+    parser.add_argument('--patient-port', type=int, help='另开仅供建档、任务和咨询的本机端口')
     parser.add_argument('--db', default='main', help='工作库名称。已存在则继续使用')
     parser.add_argument('--initial', choices=['empty', 'joined', 'pending', 'answered'], default='pending')
     parser.add_argument('--open', action='store_true')
@@ -536,6 +583,9 @@ def main():
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error('请输入有效的本机端口')
+    if args.patient_port is not None and (args.legacy_qa or not 0 <= args.patient_port <= 65535
+                                         or args.port and args.patient_port == args.port):
+        parser.error('普通模式可使用不同的本机患者端口')
     try:
         path = working_path(args.db)
         check_mode(path, args.legacy_qa)
@@ -554,21 +604,27 @@ def main():
         parser.error(error.reason)
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
-            if same_server(path, args.port, provider, args.legacy_qa, args.deployment_mode):
+            if same_server(path, args.port, provider, args.legacy_qa, args.deployment_mode, args.patient_port):
                 print('随桥已经运行，继续使用同一工作库。')
                 show_links(args.port, args.open, args.legacy_qa)
                 return
             parser.error(f'端口 {args.port} 已被占用，请用 --port 指定其他端口')
         raise
-    with server:
-        print('随桥 CareSpan · 仅限虚构数据 · Ctrl+C 退出', path, flush=True)
-        provider = server.provider
-        print('问答服务', provider.get('provider', 'local'), provider['model'], flush=True)
-        show_links(server.server_port, args.open, args.legacy_qa)
-        try:
+    try:
+        with server, patient_site(server, args.patient_port) as site:
+            print('随桥 CareSpan · 仅限虚构数据 · Ctrl+C 退出', path, flush=True)
+            provider = server.provider
+            print('问答服务', provider.get('provider', 'local'), provider['model'], flush=True)
+            show_links(server.server_port, args.open, args.legacy_qa)
+            if site:
+                print(f'患者固定入口 http://127.0.0.1:{site.server_port}/consult', flush=True)
             server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    except KeyboardInterrupt:
+        pass
+    except OSError as error:
+        if error.errno == errno.EADDRINUSE:
+            parser.error('患者端口已被占用，请用 --patient-port 指定其他本机端口')
+        raise
 
 
 if __name__ == '__main__':

@@ -30,6 +30,11 @@ export function url(name, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null))
   return '/api/' + state.role + '/' + name + (query.size ? '?' + query : '')
 }
+export function patientUrl(path) {
+  const address = new URL(path, location.origin)
+  if (state.home?.patient_port) address.port = state.home.patient_port
+  return address.href
+}
 export async function get(name, params) {
   return api(url(name, params))
 }
