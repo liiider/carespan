@@ -10,6 +10,7 @@ import unittest
 
 import qa_review as review
 import qa_study_site as site
+import qa_study_status as status
 from catalog import j
 from core import Fault
 
@@ -116,6 +117,33 @@ class Blind(unittest.TestCase):
         self.assertEqual(result['timing']['private']['median_ms'],326)
         with closing(sqlite3.connect(self.path)) as c:
             self.assertEqual(c.execute('SELECT count(*) FROM answer').fetchone()[0],7)
+        closed = status.snapshot(self.path)
+        self.assertTrue(closed['done'])
+        self.assertEqual((closed['reviewed'], closed['completed']), (1, 2))
+        self.assertNotIn('choices', closed)
+        self.assertNotIn('选择 B', status.render(closed))
+
+    def test_read_only_status_cannot_start_a_clock_interrupt_a_review_or_show_answers(self):
+        def clocks():
+            with closing(sqlite3.connect(self.path)) as c:
+                return list(c.execute('SELECT * FROM clock ORDER BY idx'))
+        initial = status.snapshot(self.path)
+        self.assertEqual(initial['saved'], 0)
+        self.assertIn('尚未开始', status.render(initial))
+        self.assertEqual(clocks(), [])
+        self.welcome()
+        self.enter()
+        before = clocks()
+        for _ in range(2):
+            running = status.snapshot(self.path)
+            self.assertFalse(running['done'])
+            self.assertEqual(running['saved'], 1)
+            self.assertIn('1/7', status.render(running))
+            for hidden in ('ticket', 'reviewer', 'question', 'model', 'choices', 'cited', 'facts', '候选', DEMO_ONLY):
+                self.assertNotIn(hidden, j(running)+status.render(running))
+        self.assertEqual(before, clocks())
+        with self.assertRaises(Fault):
+            status.snapshot(self.path.with_name('qa-absent.sqlite3'))
 
     def test_order_alternates_and_compares_distinct_forms(self):
         cases=[dict(assisted=dict(id=i,mode='private'),manual=dict(id=i,mode='manual')) for i in range(10)]
@@ -125,6 +153,13 @@ class Blind(unittest.TestCase):
             for i in range(10):
                 a,b=[k for k,x in enumerate(tasks) if x['id']==i]
                 self.assertGreater(b-a,2)
+
+    def test_handwriting_interruptions_are_recorded_before_the_check(self):
+        for status_ in ('正常', '受打断'):
+            record=review.validate('write', {}, dict(final=DEMO_ONLY, interrupted=status_))
+            self.assertEqual(record['interrupted'],status_)
+        with self.assertRaises(Fault):
+            review.validate('write', {}, dict(final=DEMO_ONLY))
 
     def test_local_http_requires_address_origin_and_session(self):
         with site.serving(self.path) as service:

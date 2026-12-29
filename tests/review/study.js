@@ -102,7 +102,7 @@ function work(s) {
   return `<div class="columns"><div class="stack sticky">${records(s)}${sources(s)}</div>
     <form class="card stack"><h2>${write ? '手工起草' : s.assisted ? '核对辅助草稿' : '核对手工初稿'}</h2>
       ${area('final',write ? '根据记录写出第一份完整回复' : '修改至可确认的回复',s.initial,7,4000)}
-      ${write ? '' : accounting()}
+      ${write ? field('interrupted', '手写初稿用时', ['正常', '受打断']) : accounting()}
       ${save(write ? '写好初稿，开始核对' : '确认本次办理', write ? '起草和核对用时合并记录。' : '只保存评阅记录，不发送回复。')}
     </form></div>`
 }

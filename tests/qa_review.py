@@ -181,7 +181,7 @@ def validate(point,material,fields):
         return dict(choice=preference,basis=evidence,reason=text(fields.get('reason'),'理由',1000))
     final=text(fields.get('final'),'可确认的回复',4000)
     if point=='write':
-        return dict(final=final)
+        return dict(final=final, interrupted=choice(fields.get('interrupted'),('正常','受打断'),'起草用时状态'))
     if point=='check':
         return dict(final=final,**confirm_fields(fields))
     rated={k:choice(fields.get(k),options,label) for k,(label,options) in RATINGS.items()}
