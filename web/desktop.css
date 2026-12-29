@@ -1065,6 +1065,12 @@
   font-weight: 500;
   text-align: right;
 }
+.obs-grid > div > span { min-width: 0; overflow-wrap: anywhere; }
+.obs-grid small { display: block; color: var(--muted); }
+.note-measurement > :not(summary) { margin-top: 8px; }
+.todo-dialog .note-measurement { scroll-margin-top: 88px; }
+.note-measurement > small { display: block; line-height: 1.6; }
+.note-measurement .btn { overflow-wrap: anywhere; white-space: normal; }
 .case-grid .pills {
   margin: 12px 0;
 }

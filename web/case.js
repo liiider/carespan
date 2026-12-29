@@ -102,16 +102,23 @@ function detailBody() {
   const records = groupRecords(data)
   const active = e.state === '在管'
   const recorded = new Map()
-  for (const x of [...data.course.readings.filter(x => x.category === '医生确认' && x.value !== null), ...data.observations]) {
+  const verified = new Set()
+  const ids = new Set(data.course.changes.map(x => x.current.id))
+  const latest = new Set(data.course.readings.filter(r => ids.has(r.id)))
+  const undated = data.observations.filter(x => !x.measured_at)
+  for (const x of [...data.course.readings, ...undated]) {
+    if (x.category !== '医生确认' || x.value === null) continue
     const metric = data.metrics.find(m => m.key === x.key && m.label === x.label && (m.unit || '') === (x.unit || ''))
-    if (metric && (!recorded.has(x.key) || x.observed > recorded.get(x.key).observed)) recorded.set(x.key, x)
+    if (!metric) continue
+    verified.add(x.key)
+    if (latest.has(x)) recorded.set(x.key, x)
   }
   const stage = data.stages.find((x) => x.position === e.stage)
   return `<div class="detail-inner patient-detail-body">
  <section class="card dm-patient-hero"><div class="between"><div><div class="row"><h2>${esc(e.title)}</h2>${badge(e.state, active ? 'good' : '')}${badge('v' + e.ver)}</div>
  <p class="muted mt8">${esc([e.name, e.member_code, e.mrn].filter(Boolean).join(' · '))} · <span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(e.started.slice(0, 16))} 入组</p></div>
  <div class="row">${button('case-ai', icon('assistant', 17) + 'AI 助手')}${active ? launch(e.id) : ''}${active ? button('end-care', '结束入组', 'btn danger') : ''}</div></div>
- <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>医生已核实指标 <b>${recorded.size}/${data.metrics.length}</b></span></div>
+ <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>医生核实过的指标 <b>${verified.size}/${data.metrics.length}</b></span></div>
 </section>
  ${courseBoard(data)}
  ${assistPanel(data.course, e)}
@@ -121,8 +128,15 @@ function detailBody() {
  ${data.decisions.length ? `<section class="card span-2">${head('决策与依据', data.decisions.length)}
  ${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}</section>` : ''}
  <section class="card span-2">${head('观测指标', data.metrics.length, active ? button('reextract', '重新抽取', 'btn small') : '')}
- <p class="muted">医生已核实 ${recorded.size} 项 · 尚未核实 ${data.metrics.length - recorded.size} 项</p>
- ${data.metrics.length ? `<details class="mt8" ${data.metrics.length <= 6 ? 'open' : ''}><summary>查看所有指标</summary><div class="obs-grid">${data.metrics.map((m) => `<div><span>${esc(m.label)}</span><b>${esc(recorded.get(m.key)?.value ?? '—')} <small>${esc(recorded.get(m.key)?.unit ?? m.unit)}</small></b></div>`).join('')}</div></details>` : ''}</section>
+ <p class="muted">只列最近一次测量中医生已核实的数值。缺测、时间不明和有冲突的结果请核对原记录。</p>
+ ${data.metrics.length ? `<details class="mt8" ${data.metrics.length <= 6 ? 'open' : ''}><summary>查看所有指标</summary><div class="obs-grid">${data.metrics.map(m => {
+    const r = recorded.get(m.key)
+    return `<div><span>${esc(m.label)}${r ? `<small>${esc(r.observed.slice(0, 16))}</small>` : ''}</span>
+      <b>${esc(r?.value ?? '—')} ${esc(m.unit)}</b></div>`
+  }).join('')}</div></details>` : ''}
+ ${undated.length ? `<details class="mt8"><summary>未记测量时间 · ${undated.length} 条</summary>
+   ${undated.map(x => `<p>${esc(x.label)}　${esc(x.value)} ${esc(x.unit)} · ${esc(x.category || '旧记录待核对')}　
+     ${button('source-doc', '档案 ' + x.source, 'plain', `data-id="${x.source}" data-eid="${e.id}"`)}</p>`).join('')}</details>` : ''}</section>
  <section class="card">${head('近期任务', data.tasks.length, `<div class="row">${data.assessments.length ? countBtn('测评记录', 'assessments', data.assessments.length) : ''}${countBtn('查看全部', 'tasks')}</div>`)}<div id="recent-tasks"></div></section>
  <section class="card">${head('最近档案', records.length, countBtn('查看全部', 'documents'))}<p class="muted">共 ${data.documents.length} 份来源</p>${recordList(records.slice(0, 5), true) || empty('暂无档案文档')}</section>
  <details class="card span-2"><summary>方案阶段 · 共 ${data.stages.length} 个</summary>

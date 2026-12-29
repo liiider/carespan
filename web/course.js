@@ -77,8 +77,10 @@ export function bindMeasurements(data) {
           <span><b>${r.value === null ? '未测' : esc(r.value) + ' ' + esc(r.unit)}</b><small>${esc(r.missing || r.basis)}</small></span>
           <span>${badge(r.category, r.category === '医生确认' ? 'good' : 'warn')} v${r.version}
           <small>${source(e.id, r.document, '档案 ' + r.document)}</small></span>
-          ${e.state === '在管' ? button('review-reading', r.category === '医生确认' ? '修正' : '核对', 'plain',
-            `data-id="${r.id}" data-eid="${e.id}"`) : ''}
+          ${e.state !== '在管' ? '' : r.origin === 'note'
+            ? button('write-note', '修正原记录', 'plain', `data-previous="${r.document}" data-eid="${e.id}"`)
+            : button('review-reading', r.category === '医生确认' ? '修正' : '核对', 'plain',
+              `data-id="${r.id}" data-eid="${e.id}"`)}
         </div>`
   bindHistory(history, data.course.readings, row,
     r => [r.label, r.value, r.unit, r.observed, r.basis, r.missing, r.author, '档案 ' + r.document],
@@ -92,14 +94,35 @@ actions['source-doc'] = async b => {
   if (doc) showDocument(doc, data.enrollment.state === '在管')
 }
 
-export function noteFields(sources, old) {
+export function noteFields(sources, metrics = [], old, measuredAt) {
   const title = x => [x.todo && '回执 ' + x.todo, x.occurred?.slice(0, 10), '#' + x.id, x.headline.slice(0, 70)].filter(Boolean).join(' · ')
+  const numeric = metrics.filter(m => m.type === 'number')
   return `${field('发生日期（不确定可留空）', 'occurred', old?.occurred?.slice(0, 10) || '', `max="${state.today}"`, 'date')}
     <label class="field"><span>依据档案</span><select name="source_document">
       ${options([['', '医生直接记录'], ...sources.map(x => [x.id, title(x)])], old?.source_document || '')}
     </select></label>
     ${area('已核实的记录', 'content', old?.content || '', 'required rows="4" maxlength="3500"')}
+    ${numeric.length || measuredAt ? `<details class="note-measurement" ${measuredAt ? 'open' : ''}>
+      <summary>记录实测时间（选填）</summary>
+      <small>点指标名插入格式，再填数值，每项一行。只合记同一时点的结果。时间留空时不作对照。</small>
+      <div class="row">${numeric.map(m => button('note-metric', esc(m.label + ' ' + (m.unit || '')), 'btn small',
+        `data-label="${esc(m.label)}" data-unit="${esc(m.unit || '')}"`)).join('')}</div>
+      ${field('这组指标的测量时间', 'measured_at', measuredAt?.replace(' ', 'T') || '', 'step="1"', 'datetime-local')}
+    </details>` : ''}
     ${field(old ? '修正依据' : '核对方式（选填）', 'basis', '', old ? 'required maxlength="500"' : 'maxlength="500"')}`
+}
+
+actions['note-metric'] = b => {
+  const field = b.form.elements.content
+  const name = b.dataset.label + '：'
+  const unit = b.dataset.unit ? ' ' + b.dataset.unit : ''
+  const lines = field.value.split('\n')
+  const line = lines.find(s => s.startsWith(name))
+  if (!line) field.value += (field.value && !field.value.endsWith('\n') ? '\n' : '') + name + unit
+  const start = line ? field.value.indexOf(line) + name.length : field.value.length - unit.length
+  const value = line?.slice(name.length).trimEnd() || ''
+  field.focus()
+  field.setSelectionRange(start, start + (value.endsWith(unit) ? value.slice(0, value.length - unit.length) : value).length)
 }
 
 actions['write-note'] = async b => {
@@ -107,10 +130,12 @@ actions['write-note'] = async b => {
   const data = await get('overview', { eid })
   if (!b.isConnected) return
   const old = data.documents.find(x => x.id === Number(previous))
+  if (previous && (!old || old.superseded)) throw new Error('该记录已更新，请刷新后核对')
+  const measuredAt = old && data.observations.find(x => x.source === old.id && x.measured_at)?.measured_at
   const sources = data.documents.filter(x => x.kind !== '随访记录' && x.kind !== '打卡')
   modal(old ? '修正随访记录' : '记录随访', `<form id="course-note" class="stack" data-eid="${eid}" data-id="${previous || ''}" data-todo="${todo || ''}">
     <p>${esc(data.enrollment.name)} · ${esc(data.enrollment.title)} ${badge('仅医生可见')}</p>
-    ${noteFields(sources, old)}
+    ${noteFields(sources, data.metrics, old, measuredAt)}
     ${foot(old ? '确认修正并保留原记录' : '确认保存记录')}</form>`)
 }
 

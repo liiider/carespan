@@ -247,6 +247,7 @@ def inventory(s, e, q, trace, tools):
                      re.search('观测|测评|指标|血压|血糖|体重|报告|作业|入组日', q))
 
     def read_profile():
+        receipts = None
         result = {'当前项目': e['title'], '方案版本': f'v{e["ver"]}', '当前阶段': e['stage_title'] or '未记录'}
         if re.search('入组|加入|随访', q):
             result['入组日'] = e['started'][:10]
@@ -292,9 +293,12 @@ def inventory(s, e, q, trace, tools):
                 result['待澄清'] = '请先核对要查询的回执号'
             if '报告' in q:
                 result['报告解析'] = '未解析，不能判断内容'
-        observations = observed_values(c, eid) if s.doctor and wants_profile else []
+        observations = [x for x in observed_values(c, eid) if x['category'] == '医生确认'
+                        and (receipts is None or x['todo'] in receipts)] if s.doctor and wants_profile else []
         if re.search('观测|指标|血压|血糖|体重|报告|记录的数值', q) or any(x['label'] in q for x in observations):
-            result['观测记录'] = [{'字段': x['label'], '记录': x['value'], '单位': x['unit'], '日期': x['observed']}
+            result['观测记录'] = [{'字段': x['label'], '记录': x['value'], '单位': x['unit'],
+                                  '测量时间': x['measured_at'] or '测量时间未记录', '来源档案': x['source'],
+                                  '版本': x['version'], '来源': x['category']}
                                 for x in observations[:20]]
         return result
 

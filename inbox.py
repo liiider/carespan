@@ -135,10 +135,11 @@ def detail(s, d):
         ORDER BY created DESC LIMIT 8""", eid, eid)
     item['plans'] = plans(c, eid)
     item['course'] = course.overview(s, eid, item['plans'], tid)
+    fields = course.monitor_fields(s, {'eid': eid}) if item['enrollment_state'] == '在管' else []
+    item['note_metrics'] = [x for x in fields if x['type'] == 'number']
     if item['handoff']:
         item['candidates'] = extraction.listed(c, eid, tid)
-        item['can_extract'] = item['enrollment_state'] == '在管' and any(
-            m['type'] in ('number', 'enum') for m in course.monitor_fields(s, {'eid': eid}))
+        item['can_extract'] = any(m['type'] in ('number', 'enum') for m in fields)
     return item
 
 

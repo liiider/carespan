@@ -173,7 +173,7 @@ function show(item, saved, resume, writing = new Map()) {
       fields = `${hint ? '<small>' + hint + '</small>' : ''}<textarea aria-label="${reply ? '回复内容' : '内部备注'}" name="content" rows="3" required maxlength="4000"></textarea>`
     } else if (kind === 'course_note') {
       label = '确认保存记录'
-      fields = `<small>记入本次病程，供医生和个案助手回顾。患者不可见。</small>${noteFields(item.course.reports)}`
+      fields = `<small>记入本次病程，供医生和个案助手回顾。患者不可见。</small>${noteFields(item.course.reports, item.note_metrics)}`
     } else if (kind === 'schedule_next') {
       label = '保存安排'
       fields = field('随访日期', 'due', '', `min="${state.today}" required`, 'date') +
@@ -227,7 +227,7 @@ function show(item, saved, resume, writing = new Map()) {
     if ($('#todo-form')?.dataset.kind !== b.dataset.kind) step(b.dataset.kind)
     $('#step').scrollIntoView({ block: 'nearest' })
   }
-  if (!done && !saved) step('public_reply')
+  if (!done && (!saved || saved === 'course_note')) step('public_reply')
   if (saved && saved !== 'course_note') $('.log-entry')?.scrollIntoView({ block: 'nearest' })
 }
 

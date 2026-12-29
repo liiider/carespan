@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 
+import course
 from catalog import index_text, j, one, rows, scalar, search
 from core import (DOCTOR, DOCTOR_DEFAULTS, choice, confirmed_write, date_string, day, found, hydrate,
                   integer, require, stamp, text)
@@ -230,6 +231,8 @@ def facts(c, e):
                       AND r.category!='AI 提取待核对' AND NOT EXISTS(SELECT 1 FROM reading n
                       WHERE n.previous=r.id AND n.eid=r.eid)""", eid):
         result.add('missing' if r['missing'] else 'reading')
+    if 'reading' not in result and course.note_values(c, eid, timed_only=True):
+        result.add('reading')
     return result
 
 

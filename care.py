@@ -476,13 +476,7 @@ def task_view(t, doctor):
 
 
 def observed_values(c, eid):
-    values = []
-    for item in rows(c, """SELECT * FROM observation o WHERE eid=? AND NOT EXISTS
-                (SELECT 1 FROM document_detail n WHERE n.eid=o.eid AND n.previous=json_extract(o.source,'$.document'))
-                ORDER BY observed DESC,id DESC""", eid):
-        meta = json.loads(item['source'])
-        values.append({**item, 'label': meta['label'], 'unit': meta['unit'], 'source': meta['document']})
-    return values
+    return course.note_values(c, eid)
 
 
 def explicit_values(metrics, body):
@@ -516,8 +510,11 @@ def extract_observations(s, e, documents):
             if pair in seen:
                 continue
             source = {'document': doc['id'], 'label': metric['label'], 'unit': metric['unit']}
+            if doc.get('measured_at'):
+                course.parse_value(metric, value)
+                source['measured_at'] = doc['measured_at']
             c.execute('INSERT INTO observation(eid,key,value,observed,source) VALUES(?,?,?,?,?)',
-                      (eid, metric['key'], value, doc.get('occurred') or doc['created'], j(source)))
+                      (eid, metric['key'], value, doc.get('measured_at') or doc.get('occurred') or doc['created'], j(source)))
             count += 1
             seen.add(pair)
     job(c, eid, '指标抽取', {'本地随访记录': len(documents), '新记录': count,
@@ -525,15 +522,17 @@ def extract_observations(s, e, documents):
     return count
 
 
-def save_note(s, eid, body, *, occurred=None, **origin):
+def save_note(s, eid, body, *, occurred=None, measured_at=None, **origin):
     s.medical()
     e = s.enrollment(eid)
     body = text(body, '随访记录', 3500)
     docid = record(s.db, eid, '随访记录', body.splitlines()[0][:100], body)
     course.describe(s.db, eid, docid, occurred, '医生确认', course.author(s.db), **origin)
     doc = one(s.db, 'SELECT id,created,content FROM document WHERE id=? AND eid=?', docid, eid)
-    doc['occurred'] = occurred
-    return docid, extract_observations(s, e, [doc])
+    doc.update(occurred=occurred, measured_at=measured_at)
+    count = extract_observations(s, e, [doc])
+    require(not measured_at or count, '请按提示写明指标、数值和单位。同一指标只写一次，或清空测量时间。')
+    return docid, count
 
 
 def confirm_note(s, d):
@@ -557,8 +556,10 @@ def confirm_note(s, d):
         if todo:
             found(one(c, 'SELECT id FROM todo WHERE eid=? AND id=?', eid, todo), '待办')
         occurred = course.event_time(d.get('occurred'))
+        measured_at = course.event_time(d.get('measured_at'))
+        require(not measured_at or len(measured_at) > 10, '测量时间请至少精确到分钟')
         basis = text(d.get('basis', ''), '核对依据', 500, True) or ('核对档案原文' if source else '医生直接记录')
-        doc, _ = save_note(s, eid, d.get('content'), occurred=occurred, source=source, basis=basis,
+        doc, _ = save_note(s, eid, d.get('content'), occurred=occurred, measured_at=measured_at, source=source, basis=basis,
                            todo=todo, previous=previous, version=version)
         return {'id': doc, 'version': version}
 
@@ -598,7 +599,8 @@ def overview(s, d):
     obs = observed_values(c, eid)
     if not s.doctor:
         visible = {x['id'] for x in docs} if s.bound_member is None else set()
-        obs = [x for x in obs if x['source'] in visible]
+        obs = [{k: x[k] for k in ('id', 'eid', 'key', 'label', 'unit', 'value', 'observed', 'source')}
+               for x in obs if x['source'] in visible]
     data = {'enrollment': e, 'tasks': task_list, 'documents': docs, 'observations': obs, 'today': day()}
     if s.doctor:
         data['course'] = course.overview(s, eid, inbox.plans(c, eid), docs=docs)

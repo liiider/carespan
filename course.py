@@ -131,6 +131,23 @@ def review(s, d):
     return confirmed_write(s, 'reading-review', d, apply)
 
 
+def note_values(c, eid, *, all_versions=False, timed_only=False):
+    """旧记录的 observed 可能只是登记日。只有医生明确填写实测时间才用于前后对照。"""
+    values = rows(c, """SELECT o.id,o.eid,o.key,o.value,o.observed,o.source,d.id AS document,d.task,d.created,
+                       x.author,x.category,x.basis,x.todo,coalesce(x.version,1) AS version,n.document AS superseded
+                FROM observation o JOIN document d
+                    ON d.eid=o.eid AND d.id=json_extract(o.source,'$.document') AND d.kind='随访记录'
+                LEFT JOIN document_detail x ON x.eid=d.eid AND x.document=d.id
+                LEFT JOIN document_detail n ON n.eid=d.eid AND n.previous=d.id
+                WHERE o.eid=? AND (? OR n.document IS NULL)
+                AND (NOT ? OR (x.category='医生确认' AND json_extract(o.source,'$.measured_at') IS NOT NULL))
+                ORDER BY o.observed DESC,o.id DESC""", eid, all_versions, timed_only)
+    for r in values:
+        meta = json.loads(r['source'])
+        r.update(label=meta['label'], unit=meta['unit'] or '', source=r['document'], measured_at=meta.get('measured_at'))
+    return values
+
+
 def series(c, eid, *, all_versions=False):
     readings = rows(c, """SELECT r.*,n.id AS superseded,d.task,coalesce(x.todo,b.id) AS todo
                     FROM reading r JOIN document d ON d.id=r.document AND d.eid=r.eid
@@ -141,6 +158,10 @@ def series(c, eid, *, all_versions=False):
                     ORDER BY r.observed DESC,r.id DESC""", eid, all_versions)
     for r in readings:
         r.update(json.loads(r.pop('metric')))
+    for r in note_values(c, eid, all_versions=all_versions, timed_only=True):
+        readings.append(dict(r, id='note-' + str(r['id']), observed=r['measured_at'],
+                             type='number', missing='', origin='note'))
+    readings.sort(key=lambda r: r['observed'] or '', reverse=True)
     return readings
 
 
@@ -156,6 +177,13 @@ def changes(readings, missing):
             return {k: x[k] for k in ('id', 'observed', 'document', 'category', 'value', 'version', 'missing')}
         values = []
         for observed, samples in moments.items():
+            date = observed[:10]
+            if len(observed) > 10 and date in moments:
+                for group in (g for time, g in moments.items() if time[:10] == date):
+                    for x in group:
+                        missing.append(dict(text=f"{date} {x['label']}测量时间精度不同，请核实先后",
+                                            document=x['document'], reading=x['id']))
+                break
             numbers = {Decimal(x['value']) if x['type'] == 'number' and x['value'] is not None
                        else x['value'] for x in samples}
             if len(numbers) > 1:
