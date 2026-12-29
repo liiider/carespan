@@ -207,3 +207,32 @@ CREATE INDEX version_usage ON draft_reference(item,version);
 
 -- v9 consult
 ALTER TABLE handoff ADD COLUMN request_hash TEXT;
+
+-- v10 knowledge files
+CREATE TABLE kb_file(
+    ref TEXT PRIMARY KEY REFERENCES asset ON DELETE CASCADE, owner TEXT NOT NULL,
+    head INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)),
+    revision INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE kb_version(
+    ref TEXT NOT NULL REFERENCES kb_file ON DELETE CASCADE, version INTEGER NOT NULL,
+    title TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL, original BLOB,
+    author TEXT NOT NULL, created TEXT NOT NULL, engine TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL CHECK(state IN ('排队中','解析中','可查阅','部分可读','失败')),
+    error TEXT NOT NULL DEFAULT '', missing TEXT NOT NULL DEFAULT '[]', structure BLOB,
+    supplements INTEGER, size INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(ref,version),
+    FOREIGN KEY(ref,supplements) REFERENCES kb_version(ref,version));
+CREATE INDEX kb_digest ON kb_version(sha256);
+CREATE TABLE kb_page(
+    ref TEXT NOT NULL, version INTEGER NOT NULL, page INTEGER NOT NULL, body TEXT NOT NULL,
+    PRIMARY KEY(ref,version,page),
+    FOREIGN KEY(ref,version) REFERENCES kb_version(ref,version) ON DELETE CASCADE);
+CREATE TABLE kb_job(
+    ref TEXT NOT NULL, version INTEGER NOT NULL, token TEXT NOT NULL UNIQUE,
+    queued TEXT NOT NULL, started TEXT, error TEXT NOT NULL DEFAULT '', finished TEXT,
+    PRIMARY KEY(ref,version),
+    FOREIGN KEY(ref,version) REFERENCES kb_version(ref,version) ON DELETE CASCADE);
+CREATE INDEX kb_queue ON kb_job(finished,started,queued);
+CREATE TABLE kb_change(
+    id INTEGER PRIMARY KEY, ref TEXT NOT NULL, version INTEGER NOT NULL, actor TEXT NOT NULL,
+    action TEXT NOT NULL, created TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+CREATE INDEX kb_history ON kb_change(ref,version,id);

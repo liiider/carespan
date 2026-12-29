@@ -11,7 +11,7 @@ from programs import save_program
 from care import EXPERIENCE, add_member, dispatch, join, submission
 from core import ARCHIVE_PROGRAM, DEMO_MOBILE, DOCTOR, DOCTOR_DEFAULTS, Scope, member_code, phone_owner, stamp
 
-SCHEMA_VERSION = '9'
+SCHEMA_VERSION = '10'
 SNAPSHOT = {'来源': '虚构成员旅程', '旅程版本': 'v7', '关键信息': 4, '已溯源': 4,
             '说明': '阶段与推荐来自预设资料，问卷结果不改变阶段。'}
 PROTECTED = ('member', 'enrollment', 'task', 'document', 'attachment', 'conversation', 'message', 'notice',
@@ -127,6 +127,9 @@ def upgrade_section(c, version):
         for rid, basis in c.execute('SELECT id,basis FROM assist_draft'):
             for ref in json.loads(basis)['knowledge']:
                 c.execute('INSERT INTO draft_reference VALUES(?,?,?)', (rid, ref['ref'], ref['version']))
+    if version == 10:
+        import files
+        files.import_legacy(c)
     c.execute("UPDATE meta SET value=? WHERE key='schema'", (str(version),))
 
 
@@ -176,6 +179,8 @@ def compare_originals(original, upgraded):
         tables += ('assist_draft', 'assist_edit', 'assist_use', 'reading_candidate')
     if int(version) >= 8:
         tables += ('reuse_event', 'comparison', 'comparison_review', 'draft_reference')
+    if int(version) >= 10:
+        tables += ('kb_file', 'kb_version', 'kb_page', 'kb_job', 'kb_change')
     for table in tables:
         before = original.execute(f'SELECT * FROM {table} ORDER BY rowid')
         columns = ','.join('"' + field[0].replace('"', '""') + '"' for field in before.description)
@@ -235,9 +240,9 @@ def load_journey(c, eid):
 
 
 def populate(c, initial):
-    if initial not in ('empty', 'joined', 'pending', 'answered'):
+    if initial not in ('blank', 'empty', 'joined', 'pending', 'answered'):
         raise ValueError(initial)
-    imported = CATALOG.is_file()
+    imported = initial != 'blank' and CATALOG.is_file()
     if imported:
         with closing(sqlite3.connect(CATALOG.as_uri() + '?mode=ro', uri=True)) as source:
             source.backup(c)
@@ -247,8 +252,12 @@ def populate(c, initial):
     with c:
         c.executemany('INSERT INTO meta VALUES(?,?)', [('schema', SCHEMA_VERSION), ('initial', initial)])
         c.executemany('INSERT INTO meta VALUES(?,?)', DOCTOR_DEFAULTS.items())
+        if initial == 'blank':
+            return
         doc, patient = demo_scopes(c)
         if imported:
+            import files
+            files.import_legacy(c)
             program = {'ref': ARCHIVE_PROGRAM, 'ver': 1}
         else:
             program = save_program(doc, {

@@ -1,12 +1,11 @@
 import json
 import re
 import secrets
-import shutil
-import subprocess
+import files
 import knowledge
 
 from care import decode_file, grade
-from catalog import ROOT, j, index_text, one, rows, scalar
+from catalog import j, index_text, one, rows, scalar
 from core import choice, found, hydrate, integer, number, objects, require, stamp, text
 
 
@@ -20,8 +19,11 @@ def asset(s, ref, kind=None):
 def listing(s, d):
     s.medical()
     q = text(d.get('q', ''), '搜索', 200, True).lower()
-    items = rows(s.db, """SELECT a.*,EXISTS(SELECT 1 FROM article_draft d WHERE d.ref=a.ref) AS draft
-                  FROM asset a WHERE instr(lower(a.title||a.category||a.summary),?)
+    items = rows(s.db, """SELECT a.*,f.head,f.disabled,f.revision,v.state AS parse_state,v.error AS parse_error,
+                  v.filename AS latest_filename,v.title AS latest_title,EXISTS(SELECT 1 FROM article_draft d WHERE d.ref=a.ref) AS draft
+                  FROM asset a LEFT JOIN kb_file f ON f.ref=a.ref
+                  LEFT JOIN kb_version v ON v.ref=f.ref AND v.version=f.head
+                  WHERE instr(lower(a.title||a.category||a.summary||coalesce(v.filename,'')),?)
                   OR EXISTS(SELECT 1 FROM page p WHERE p.ref=a.ref AND instr(lower(p.body),?))
                   OR EXISTS(SELECT 1 FROM edition e WHERE e.ref=a.ref AND e.ver=a.current AND instr(lower(e.content),?))
                   ORDER BY a.rowid""", q, q, q)
@@ -33,13 +35,7 @@ def detail(s, d):
     c = s.db
     ref = a['ref']
     if a['kind'] == 'literature':
-        q = text(d.get('q', ''), '搜索', 200, True).lower()
-        a['matches'] = [r['page'] for r in rows(c,
-            'SELECT page FROM page WHERE ref=? AND instr(lower(body),?) ORDER BY page', ref, q)] if q else []
-        if a['state'] == '已就绪':
-            index = d.get('page') or (a['matches'] or [1])[0]
-            a['page'] = found(one(c, 'SELECT * FROM page WHERE ref=? AND page=?', ref, integer(index)), '页区')
-        a['uploaded'] = bool(scalar(c, 'SELECT 1 FROM uploaded_library WHERE ref=?', ref))
+        return files.describe(s, a, d)
     else:
         a['versions'] = [hydrate(e, 'info') for e in rows(c, 'SELECT * FROM edition WHERE ref=? ORDER BY ver DESC', ref)]
         draft = scalar(c, 'SELECT body FROM article_draft WHERE ref=?', ref)
@@ -47,64 +43,14 @@ def detail(s, d):
     return a
 
 
-def get_original(s, d):
-    a = asset(s, d.get('ref'), 'literature')
-    require(a['filename'], '此文献没有可下载的原文件', 404)
-    blob = scalar(s.db, 'SELECT content FROM uploaded_library WHERE ref=?', a['ref'])
-    if blob is not None:
-        return a['filename'], blob
-    require(bool(re.fullmatch(r'L[0-9]{2}\.pdf', a['filename'])), '未找到该文件', 404)
-    path = ROOT / 'files' / a['filename']
-    require(path.is_file(), '请核对本机原件目录', 404)
-    return a['title'] + '.pdf', path
-
-
-def decode_pages(name, data):
-    if name.lower().endswith('.txt'):
-        try:
-            return [data.decode('utf-8-sig').strip()]
-        except UnicodeError:
-            return []
-    if not shutil.which('pdftotext') or not shutil.which('pdfinfo'):
-        return []
-    try:
-        info = subprocess.run(['pdfinfo', '-'], input=data, capture_output=True, check=True, timeout=15)
-        if not re.search(rb'Encrypted:\s+no\b', info.stdout) and b'copy:yes' not in info.stdout:
-            return []
-        result = subprocess.run(['pdftotext', '-layout', '-enc', 'UTF-8', '-', '-'],
-                                input=data, capture_output=True, check=True, timeout=50)
-        pieces = result.stdout.decode('utf-8').split('\f')
-        return [p.strip() for p in (pieces[:-1] if pieces[-1] == '' else pieces)]
-    except (OSError, UnicodeError, subprocess.SubprocessError):
-        return []
-
-
-def parse_upload(c, ref, title, name, data):
-    pages = decode_pages(name, data)
-    chars = sum(map(len, pages))
-    state = '已就绪' if chars else '解析失败'
-    size = len(data) / 1024
-    meta = {'size': f'{size / 1024:.1f} MB' if size >= 1024 else f'{size:.0f} KB',
-            'chars': chars, 'count': len(pages) if chars else 0, 'empty': sum(not p for p in pages)}
-    c.execute('UPDATE asset SET state=?,meta=? WHERE ref=?', (state, j(meta), ref))
-    c.execute('DELETE FROM page WHERE ref=?', (ref,))
-    c.execute("DELETE FROM chunks WHERE kind='literature' AND ref=?", (ref,))
-    if chars:
-        for i, part in enumerate(pages, 1):
-            c.execute('INSERT INTO page VALUES(?,?,?)', (ref, i, part))
-            index_text(c, 'literature', ref, 1, title, str(i), part)
-    return {'ref': ref, 'state': state}
+get_original = files.get_original
+supplement = files.supplement
 
 
 def upload(s, d):
     s.medical()
-    name, ext, data = decode_file(d, ['.pdf', '.txt'])
-    title = text(d.get('title') or name.rsplit('.', 1)[0], '标题', 240)
-    ref = 'L' + secrets.token_hex(6)
-    s.db.execute("INSERT INTO asset VALUES(?,'literature',?,'解析中',1,?,'',?,'{}',?)",
-                 (ref, title, ext[1:].upper(), stamp()[:16], name))
-    s.db.execute('INSERT INTO uploaded_library VALUES(?,?)', (ref, data))
-    return parse_upload(s.db, ref, title, name, data)
+    name, _, data = decode_file(d, files.TYPES)
+    return files.import_file(s, d, name, data)
 
 
 def scale_data(d):
@@ -192,17 +138,7 @@ def set_state(s, d):
     action = d.get('action')
     ref, c = a['ref'], s.db
     if a['kind'] == 'literature':
-        if action == 'delete':
-            require(not scalar(c, 'SELECT 1 FROM knowledge_version WHERE origin_ref=?', ref),
-                    '已有知识版本引用此原件，需保留原件供追溯。可停用对应条目。', 409)
-            c.execute('DELETE FROM chunks WHERE ref=?', (ref,))
-            c.execute('DELETE FROM asset WHERE ref=?', (ref,))
-            return {'deleted': ref}
-        require(action == 'retry', '操作无效')
-        data = scalar(c, 'SELECT content FROM uploaded_library WHERE ref=?', ref)
-        require(data, '此文献缺少可重新解析的文件。可上传授权的本地文件单独解析。')
-        knowledge.invalidate(c, ref)
-        return parse_upload(c, ref, a['title'], a['filename'], data)
+        return files.change(s, d)
     state_map = {'article': {'archive': '已归档', 'restore': '已发布'}, 'scale': {'disable': '停用', 'enable': '启用'}}
     choice(action, state_map[a['kind']], '操作')
     require(a['current'], '操作不可用')

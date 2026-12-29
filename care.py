@@ -675,7 +675,7 @@ def decode_file(d, allowed):
         raise Fault('文件内容损坏')
     require(data and len(data) <= 20 * 1024 * 1024, '请选择 20 MB 以内的非空文件')
     headers = {'.pdf': b'%PDF-', '.jpg': b'\xff\xd8\xff', '.jpeg': b'\xff\xd8\xff',
-               '.png': b'\x89PNG\r\n\x1a\n', '.docx': b'PK', '.xlsx': b'PK'}
+               '.png': b'\x89PNG\r\n\x1a\n', '.docx': b'PK', '.pptx': b'PK', '.xlsx': b'PK'}
     require(ext not in headers or data.startswith(headers[ext]), '文件格式与扩展名不符')
     return name, ext, data
 

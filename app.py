@@ -123,6 +123,7 @@ WRITE = {
     'asset-save': library.save_asset,
     'asset-state': library.set_state,
     'asset-upload': library.upload,
+    'file-supplement': library.supplement,
     'knowledge-preview': knowledge.preview,
     'knowledge-save': knowledge.save,
     'knowledge-disable': knowledge.disable,
@@ -581,7 +582,8 @@ def main():
     parser.add_argument('--port', type=int, default=8976)
     parser.add_argument('--patient-port', type=int, help='另开仅供建档、任务和咨询的本机端口')
     parser.add_argument('--db', default='main', help='工作库名称。已存在则继续使用')
-    parser.add_argument('--initial', choices=['empty', 'joined', 'pending', 'answered'], default='pending')
+    parser.add_argument('--initial', choices=['blank', 'empty', 'joined', 'pending', 'answered'], default='pending',
+                        help='blank 不导入示例方案或扩展资料，适合从零查阅知识')
     parser.add_argument('--open', action='store_true')
     parser.add_argument('--legacy-qa', action='store_true', help='仅在独立 qa- 工作库中启用旧患者端回归')
     parser.add_argument('--deployment-mode', choices=['private', 'cloud'], default='private')
