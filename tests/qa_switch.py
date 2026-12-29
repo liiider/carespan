@@ -64,4 +64,4 @@ def run(choices=('14','7')):
 
 if __name__=='__main__':
     os.umask(0o077)
-    run()
+    run(sys.argv[1:] or ('14', '7'))

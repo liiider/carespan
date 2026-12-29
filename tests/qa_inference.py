@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from qa_weights import ROOT, sources
@@ -44,6 +45,30 @@ def pressure():
     return None
 
 
+def swap_mib():
+    if sys.platform == 'darwin':
+        count = subprocess.check_output(['/usr/sbin/sysctl', '-n', 'vm.swapusage'], text=True)
+        used = re.search(r'used =\s*([0-9.]+)M',count)
+        if used:
+            return float(used[1])
+    return None
+
+
+def watch_memory(server, baseline, stop):
+    # 只停止该次 QA 的子进程，不修改系统内存限制、交换文件或其他应用。
+    low = 0
+    while not stop.wait(2):
+        if server.poll() is not None:
+            break
+        available = pressure()
+        swap = swap_mib()
+        low = low + 1 if available is not None and available <= 4 else 0
+        if low >= 3 or (baseline is not None and swap is not None and swap - baseline > 1536):
+            print('内存压力过高，停止本轮本机推理',available,swap,flush=True)
+            server.terminate()
+            break
+
+
 @contextmanager
 def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
     folder = ROOT / 'llama-b13368'
@@ -54,7 +79,7 @@ def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
     if pressure() is not None and pressure() < 20:
         raise RuntimeError('当前内存压力较大，暂不加载本地模型。')
     key = secrets.token_urlsafe(24)
-    alias = f'Qwen2.5-{size}B-Instruct-Q4_K_M'
+    alias = 'Qwen3.5-35B-A3B-UD-IQ2_XXS' if size=='35' else f'Qwen2.5-{size}B-Instruct-Q4_K_M'
     number = port()
     with tempfile.TemporaryDirectory(prefix='qa-inference-') as tmp:
         access = Path(tmp) / 'service.key'
@@ -69,9 +94,13 @@ def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
         print('加载', alias, '上下文', context, '槽位', slots, 'Metal 层上限', layers, flush=True)
         start = time.monotonic()
         log = Path(tmp) / 'service.log'
+        baseline = swap_mib()
         with log.open('wb') as output:
             server = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, stderr=output, cwd=tmp,
                                       env={'PATH':'/usr/bin:/bin','HOME':tmp, 'TMPDIR':tmp, 'LANG':'en_US.UTF-8'})
+            stop = threading.Event()
+            guard = threading.Thread(target=watch_memory,args=(server,baseline,stop),daemon=True)
+            guard.start()
             try:
                 while not health(number, key):
                     if server.poll() is not None or time.monotonic() - start > 160:
@@ -87,6 +116,8 @@ def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
                 yield dict(model=alias, provider='local', endpoint=f'http://127.0.0.1:{number}/v1/chat/completions',
                            key=key, temperature=0, max_tokens=768, deployment_mode='private'), server, load_ms
             finally:
+                stop.set()
+                guard.join(timeout=3)
                 if server.poll() is None:
                     server.terminate()
                     try:
@@ -99,7 +130,7 @@ def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
 if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('size', choices=['14', '7'], default='14', nargs='?')
+    parser.add_argument('size', choices=['14', '7', '35'], default='14', nargs='?')
     parser.add_argument('--suite', choices=['files', 'reader', 'intents', 'wiki', 'memory'], default='files')
     parser.add_argument('--layers', type=int, default=99)
     args = parser.parse_args()

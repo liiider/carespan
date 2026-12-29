@@ -9,6 +9,10 @@ ROOT = Path(__file__).resolve().parents[1] / '.carespan/m5/inference'
 SERVER = 'llama-b13368-bin-macos-arm64.tar.gz'
 BUILD = ('https://github.com/ggml-org/llama.cpp/releases/download/b13368/' + SERVER, SERVER,
          '615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c')
+MOE = ('unsloth/Qwen3.5-35B-A3B-GGUF',
+       'bc014a17be43adabd7066b7a86075ff935c6a4e2',
+       'Qwen3.5-35B-A3B-UD-IQ2_XXS.gguf',
+       '2a809de317cfd49ac9130b95619ee6ac039a855e467015b3e996eb61af84718b')
 QWEN = {
     '14': ('b466e1f8c07172155743e8e1307507d8a4f91fbd', [
         'a09ea5e7b1eafb1b30b241726c3cc3c905c96f14ad41e246ffa5f44e53904f68',
@@ -23,6 +27,10 @@ QWEN = {
 def sources(choice):
     if choice == 'server':
         yield BUILD
+        return
+    if choice == '35':
+        repo, revision, name, digest = MOE
+        yield f'https://huggingface.co/{repo}/resolve/{revision}/{name}', name, digest
         return
     revision, hashes = QWEN[choice]
     repo = f'Qwen/Qwen2.5-{choice}B-Instruct-GGUF'
@@ -60,8 +68,8 @@ def fetch(url, name, digest, download):
 if __name__ == '__main__':
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('choice', nargs='+', choices=['server', *QWEN])
-    parser.add_argument('--download', action='store_true', help='下载所选服务器包或模型，约 18 MB、9 GB、4.7 GB')
+    parser.add_argument('choice', nargs='+', choices=['server', *QWEN, '35'])
+    parser.add_argument('--download', action='store_true', help='下载所选服务器包或模型，约 18 MB、9 GB、4.7 GB、10.7 GB')
     args = parser.parse_args()
     for choice in args.choice:
         for item in sources(choice):
