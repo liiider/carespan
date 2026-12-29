@@ -1,4 +1,5 @@
 const paths = {
+  camera: '<path d="M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/>',
   tasks:
     '<rect x="4" y="4" width="16" height="18" rx="3"/><rect x="8" y="2" width="8" height="5" rx="2" fill="var(--clip,transparent)"/><path d="M8 12h8m-8 5h5"/>',
   records: '<path d="M5 22V2h10l5 5v15zM14 2v6h6M9 13h7m-7 4h5"/>',

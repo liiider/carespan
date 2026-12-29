@@ -1,5 +1,6 @@
 // 题面与附件不依赖家庭、当前成员、路由或提交接口。调用方负责鉴权和提交。
 import { esc, fileData, foot, format } from './common.js'
+import { icon } from './icons.js'
 
 export function answers(questions, saved = [], readonly = false) {
   return questions
@@ -27,16 +28,21 @@ export function readReport(form) {
   return fileData(form.elements.file.files[0])
 }
 
-export const picker = `<input type="file" id="pick" accept="image/jpeg,image/png,application/pdf,.pdf,.png,.jpg,.jpeg" multiple hidden>
-  <button type="button" id="choose-file" class="text-action">附件（拍照/PDF）</button>`
+export const picker = `<div class="choose-tools">
+  <input type="file" id="camera" capture="environment" accept="image/jpeg,image/png" hidden>
+  <button type="button" id="take-photo" class="text-action">${icon('camera', 19)}拍照</button>
+  <input type="file" id="pick" accept="image/jpeg,image/png,application/pdf,.pdf,.png,.jpg,.jpeg" multiple hidden>
+  <button type="button" id="choose-file" class="text-action">${icon('paperclip', 19)}选文件</button></div>`
 
 // 预览只用本页的 File，不提供按临时编号读取的接口。
 export function attachments(upload, busy, fail) {
   const input = document.querySelector('#pick')
   const trigger = document.querySelector('#choose-file')
+  const camera = document.querySelector('#camera')
+  const shoot = document.querySelector('#take-photo')
   const list = document.querySelector('#files')
   const items = new Map()
-  let active = true
+  let active = true, sending = false
   function render() {
     list.innerHTML = [...items.values()].map(x => `<div class="picked">
       <a target="_blank" rel="noopener" href="${x.url}">${x.mime.startsWith('image/') ? `<img src="${x.url}" alt="">` : 'PDF · '}${esc(x.name)}</a>
@@ -54,7 +60,8 @@ export function attachments(upload, busy, fail) {
     render()
   }
   async function update(fn) {
-    trigger.disabled = true
+    if (!active || sending) return
+    sending = trigger.disabled = shoot.disabled = true
     busy(true)
     list.inert = true
     try {
@@ -63,16 +70,18 @@ export function attachments(upload, busy, fail) {
       if (active) fail(error)
     } finally {
       if (active) {
-        busy(false)
+        sending = trigger.disabled = shoot.disabled = false
         list.inert = false
-        trigger.disabled = false
+        busy(false)
       }
     }
   }
   trigger.onclick = () => input.click()
-  input.onchange = () => update(async () => {
-    const files = [...input.files]
-    input.value = ''
+  shoot.onclick = () => camera.click()
+  camera.onchange = input.onchange = event => update(async () => {
+    const source = event.target
+    const files = [...source.files]
+    source.value = ''
     for (const file of files) {
       if (items.size >= 20) throw new Error('每次最多提交 20 份附件')
       const data = await fileData(file)
@@ -98,7 +107,7 @@ export function attachments(upload, busy, fail) {
       for (const x of items.values()) URL.revokeObjectURL(x.url)
       items.clear()
       list.replaceChildren()
-      input.value = ''
+      camera.value = input.value = ''
     },
   }
 }

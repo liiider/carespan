@@ -246,28 +246,36 @@ class Handler(BaseHTTPRequestHandler):
                 c.execute('BEGIN IMMEDIATE')
                 device = care.binding(c, token)
                 require((name, post) in (('session', False), ('unbind', True), ('chat', True), ('exit', True),
-                                        ('upload', True), ('handoff', True)),
+                                        ('upload', True), ('handoff', True), ('handoff-receipt', True)),
                         '地址无效', 404)
                 bid = device['id']
                 c.execute('UPDATE device_binding SET last_seen=? WHERE id=?', (stamp(), bid))
+                c.execute('DELETE FROM staged_file WHERE expires<=?', (stamp(),))
                 if name == 'session':
                     result = care.consult_session(c, device, data.get('eid'))
                 elif name == 'unbind':
                     c.execute('UPDATE device_binding SET revoked=? WHERE id=?', (stamp(), bid))
+                    c.execute('DELETE FROM staged_file WHERE member=?', (device['member'],))
                     cookie = self.binding_cookie('', 0)
                     result = {'ok': True}
                 else:
                     eid = integer(data.get('eid'))
                     scope = Scope(c, None, bound_member=device['member'])
                     scope.enrollment(eid)
-                    default = None if name in ('upload', 'handoff') else 'current'
+                    default = None if name in ('upload', 'handoff', 'handoff-receipt') else 'current'
                     key = (bid, eid, text(data.get('round', default), '会话', 64))
-                    history = self.server.round_history(key, clear=name == 'exit')
                     if name == 'chat':
                         question = text(data.get('content'), '问题', 4000)
+                        history = self.server.round_history(key)
                         result, prepared = consulting.prepare(scope, eid, question, history)
+                        if not prepared:
+                            self.server.remember_round(key, history, question, result['answer'], carry=False)
                     else:
                         result = followup.consultation(c, key, device['member'], name, data)
+                        if name == 'exit':
+                            self.server.round_history(key, clear=True)
+            if name == 'unbind':
+                self.server.purge_inactive(c)
             if name == 'chat' and prepared:
                 # 推理不占用数据库写锁。回答返回前再次检查换绑、撤销和结案。
                 result = consulting.reply(prepared, self.server.provider)
@@ -275,7 +283,8 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute('BEGIN')
                     care.binding(c, token)
                     consulting.recheck(scope, eid, question, history, prepared)
-                    self.server.remember_round(key, history, question, result['answer'], carry=not prepared[1])
+                    self.server.remember_round(key, history, question, result['answer'],
+                                               carry=not prepared[1] and not result.get('record') and not result.get('transfer'))
         self.send_json(result, cookie=cookie)
 
     def api(self, role, name, url):
@@ -341,6 +350,8 @@ class Handler(BaseHTTPRequestHandler):
             with c:
                 c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
                 result = methods[name](s, data)
+            if name in ('end', 'binding-revoke', 'invite-review', 'invite-revoke'):
+                self.server.purge_inactive(c)
             if name == 'home':
                 result['ai'] = public_model(self.server.provider)
                 if s.doctor:
@@ -421,17 +432,33 @@ class Server(ThreadingHTTPServer):
             if clear:
                 self.rounds.pop(key, None)
                 return []
-            return self.rounds.get(key, (None, []))[1]
+            if key not in self.rounds:
+                self.rounds[key] = (now, [])
+                if len(self.rounds) > 128:
+                    self.rounds.popitem(last=False)
+            return self.rounds[key][1]
 
     def remember_round(self, key, history, question, answer, *, carry):
         messages = history[-4:] + [{'who': 'user', 'content': question}]
         if carry:
             messages.append({'who': 'assistant', 'content': answer[:900], 'record_only': True})
         with self.guard:
+            # 会话清空、换项目或有更新的一轮时，迟到的推理不能重新写回。
+            saved = self.rounds.get(key)
+            require(saved and saved[1] is history and saved[0] >= time.monotonic() - 1800,
+                    '本轮咨询已更新，请重新提问', 409)
             self.rounds[key] = (time.monotonic(), messages)
             self.rounds.move_to_end(key)
-            if len(self.rounds) > 128:
-                self.rounds.popitem(last=False)
+
+    def purge_inactive(self, c):
+        with self.guard:
+            keys = tuple(self.rounds)
+        for key in keys:
+            bid, eid, _ = key
+            if not c.execute("""SELECT 1 FROM device_binding b JOIN enrollment e ON b.member=e.member
+                                WHERE b.id=? AND e.id=? AND b.revoked IS NULL AND b.expires>?
+                                AND e.state='在管'""", (bid, eid, stamp())).fetchone():
+                self.round_history(key, clear=True)
 
     def limit_requests(self, ip):
         with self.guard:

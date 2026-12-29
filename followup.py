@@ -217,6 +217,13 @@ def promote(c, owner, files, author, *, task=None, dates=None):
 def consultation(c, key, member, name, d):
     _, eid, _ = key
     owner = ('consult', care.digest(j(key)), member, eid)
+    if name == 'handoff-receipt':
+        # 请求编号与有效设备、入组和本轮共同限定。仅返回状态。
+        request = text(d.get('request_id'), '请求编号', 80)
+        source = 'handoff:' + care.digest(j([key, request]))
+        saved = scalar(c, """SELECT 1 FROM todo WHERE source_key=? AND eid=? AND member=?
+                          AND kind='handoff'""", source, eid, member)
+        return {'state': 'received' if saved else 'unknown'}
     if name == 'exit':
         c.execute(f'DELETE FROM staged_file WHERE {OWNER}', owner)
         return {'ok': True}
@@ -227,12 +234,21 @@ def consultation(c, key, member, name, d):
     summary = text(d.get('summary', ''), '摘要', 1000, True)
     files = selected_files(d)
     request = text(d.get('request_id', ''), '请求编号', 80, True)
+    occurred = course.event_time(d.get('occurred'))
+    dates = d.get('file_dates', {})
+    require(isinstance(dates, dict) and set(dates) <= {str(fid) for fid in files}, '报告日期与附件不符')
+    submitted = [[fid, course.event_time(dates.get(str(fid)), date_only=True)] for fid in files]
+    fingerprint = care.digest(j([question, summary, occurred, submitted]))
     source = 'handoff:' + care.digest(j([key, request or [question, summary, files]]))
-    if scalar(c, 'SELECT 1 FROM todo WHERE source_key=?', source):
+    previous = one(c, """SELECT h.request_hash FROM todo t JOIN handoff h
+                    ON t.handoff=h.id AND t.eid=h.eid AND t.member=h.member
+                    WHERE t.source_key=? AND t.eid=? AND t.member=?""", source, eid, member)
+    if previous:
+        require(previous['request_hash'] == fingerprint, '已收到之前的提交，内容有变动请另行确认', 409)
         return {'state': 'received'}
-    hid = c.execute("""INSERT INTO handoff(eid,member,question,summary,created,occurred) VALUES(?,?,?,?,?,?)""",
-                    (eid, member, question, summary, stamp(), course.event_time(d.get('occurred')))).lastrowid
-    saved = promote(c, owner, files, 'handoff:' + str(hid), dates=d.get('file_dates', {}))
+    hid = c.execute("""INSERT INTO handoff(eid,member,question,summary,created,occurred,request_hash)
+                    VALUES(?,?,?,?,?,?,?)""", (eid, member, question, summary, stamp(), occurred, fingerprint)).lastrowid
+    saved = promote(c, owner, files, 'handoff:' + str(hid), dates=dates)
     c.execute('UPDATE handoff SET files=? WHERE id=?', (j(saved), hid))
     inbox.enqueue(c, eid, member, source, '主动提问', summary, ['患者转交'] + (['新报告'] if saved else []),
                   handoff=hid)

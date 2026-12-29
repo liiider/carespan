@@ -204,3 +204,6 @@ CREATE TABLE draft_reference(
     FOREIGN KEY(item,version) REFERENCES knowledge_version(item,version),
     PRIMARY KEY(draft,item,version));
 CREATE INDEX version_usage ON draft_reference(item,version);
+
+-- v9 consult
+ALTER TABLE handoff ADD COLUMN request_hash TEXT;

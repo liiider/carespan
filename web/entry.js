@@ -1,6 +1,7 @@
 import { esc } from './common.js'
 import { taskBody, picker, attachments, monitorForm } from './patient-forms.js'
 import { icon } from './icons.js'
+import { conversation } from './consult.js'
 
 const root = document.querySelector('#entry')
 const doctor = document.body.dataset.doctor
@@ -17,6 +18,10 @@ const dialog = document.querySelector('#unbind-dialog')
 const main = (content, cls = '') => {
   clearTimeout(claimTimer)
   clearFiles()
+  clearFiles = () => {}
+  root.inert = false
+  dialog.close()
+  document.querySelector('#more-dialog').close()
   confirmSheet.close()
   confirmSheet.replaceChildren()
   root.className = cls
@@ -27,9 +32,9 @@ const contact = data => `<footer class="contact"><span>${esc(data.doctor_contact
 const identity = data => `<header class="identity"><span>${icon('user', 24)}</span>
   <div><b>${esc(data.doctor_name)}</b><small>${esc(data.doctor_dept)}</small></div></header>`
 
-async function request(path, body) {
+async function request(path, body, keepalive = false) {
   const response = await fetch('/api/' + path, body === undefined ? { cache: 'no-store' } : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive,
   })
   const data = await response.json()
   if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status })
@@ -47,7 +52,7 @@ function failure(error) {
   if (taskPage && error.status === 401) return notice(doctor, error.message)
   if (error.status === 401) return notice(assistant, '请先联系医生完成身份绑定')
   if (error.status === 410) return notice(doctor, '邀请已失效，请联系医生', 'clock')
-  if (consult && [404, 409].includes(error.status)) {
+  if (consult && (error.status === 404 || (error.status === 409 && /已.*结束/.test(error.message)))) {
     return notice(assistant, '本次随访已结束，请联系医生', 'info')
   }
   const message = error instanceof TypeError ? '连接失败，请稍后重试' : error.message
@@ -218,203 +223,13 @@ async function task() {
   }
 }
 
-function progress(data) {
-  const { statuses = [], replies = [], plans = [] } = data
-  if (!(statuses.length || replies.length || plans.length)) return ''
-  return `<section class="card progress">
-    ${statuses.slice(0, 3).map(x => `<div class="receipt between"><div><b>${esc(x.title)}</b>
-      <small>${x.created.slice(5, 16)}${x.report ? ' · 含报告' : ''}</small></div>
-      <span class="badge good">${x.status}</span></div>`).join('')}
-    ${replies.slice(0, 2).map(x => `<div><h3>${esc(doctor)}回复</h3><p>${esc(x.content)}</p><small>${x.created.slice(0, 16)} · ${esc(x.title)}</small></div>`).join('')}
-    ${plans.length ? `<div><h3>随访安排</h3>${plans.map(x => `<p>${x.due}　${esc(x.content)}</p>`).join('')}</div>` : ''}
-    </section>`
-}
-
-function conversation(data) {
-  document.title = assistant
-  const single = data.projects.length === 1
-  const requested = new URLSearchParams(location.search).get('eid')
-  const projects = single ? `<p class="project-name">${esc(data.projects[0].title)}</p>` :
-    `<select id="project" aria-label="本次随访项目"><option value="">选择本次随访项目</option>
-      ${data.projects.map(p => `<option value="${p.eid}">${esc(p.title)}</option>`).join('')}</select>`
-  main(`<header class="consult-bar">
-      <span class="consult-avatar">${icon('user', 22)}</span>
-      <div><h1>${esc(assistant)}</h1>${projects}</div>
-      <button type="button" id="more" aria-label="更多" aria-haspopup="dialog">•••</button></header>
-    <section class="dialogue" aria-live="polite"></section>
-    <footer class="ask-bar">${errorLine}
-      <div id="files"></div>
-      <form id="ask"><textarea aria-label="咨询问题" name="content" placeholder="输入随访问题" rows="1" maxlength="4000" required></textarea>
-      <button type="submit" aria-label="发送" class="btn primary">${icon('up', 24)}</button></form>
-      <div class="between ask-tools">${picker}<button class="text-action" id="handoff">提交给医生</button></div>
-      <p>回答由 AI 生成。紧急情况请拨打 120。</p>
-    </footer>`, 'consult')
-  const form = document.querySelector('#ask')
-  const project = document.querySelector('#project')
-  if (project && requested) project.value = requested
-  const menu = document.querySelector('#more-dialog')
-  document.querySelector('#more').onclick = () => menu.showModal()
-  document.querySelector('#unbind-device').onclick = () => {
-    menu.close()
-    unbind()
-  }
-  document.querySelector('#contact-doctor').onclick = () => {
-    menu.close()
-    confirmSheet.innerHTML = `<h2 id="handoff-title">${esc(doctor)}</h2>
-      <p class="space">${esc(data.doctor_dept)} · ${esc(data.doctor_hours)}</p>
-      <p class="mt8">${esc(data.doctor_contact)}</p>
-      <form method="dialog" class="dialog-footer"><button class="btn">关闭</button></form>`
-    confirmSheet.showModal()
-  }
-  const input = form.elements.content
-  const send = form.querySelector('button')
-  const chat = document.querySelector('.dialogue')
-  const hand = document.querySelector('#handoff')
-  const choose = document.querySelector('#choose-file')
-  let round, uploads, lastQuestion
-  function syncFiles(busy = false) {
-    const attached = uploads.items.size > 0
-    hand.disabled = busy || !round.eid
-    hand.classList.toggle('btn', attached)
-    hand.classList.toggle('primary', attached)
-    send.hidden = busy || attached
-  }
-  function start() {
-    clearFiles()
-    chat.innerHTML = `<div class="chat-intro"><span class="status-icon">${icon('assistant', 32)}</span>
-      <h2>有什么想问的？</h2></div>`
-    input.value = lastQuestion = ''
-    round = { round: crypto.randomUUID(), eid: single ? data.projects[0].eid : project.value }
-    const current = round
-    send.disabled = input.disabled = choose.disabled = hand.disabled = !round.eid
-    root.querySelector('.error').hidden = true
-    uploads = attachments(body => request('consult/upload', { ...current, ...body }),
-      busy => { syncFiles(busy); root.querySelector('.error').hidden = true }, failure)
-    syncFiles()
-    clearFiles = uploads.clear
-    const show = session => {
-      if (current !== round || !chat.isConnected) return
-      const info = progress(session)
-      if (info) {
-        chat.querySelector('.chat-intro')?.remove()
-        chat.insertAdjacentHTML('afterbegin', info)
-      }
-    }
-    if (single) show(data)
-    else if (round.eid) request('consult/session?eid=' + round.eid).then(show, err => {
-      if (current === round && chat.isConnected) failure(err)
-    })
-  }
-  const exit = () => {
-    if (round.eid) request('consult/exit', round).catch(() => {})
-  }
-  if (project) project.onchange = () => {
-    exit()
-    history.replaceState(null, '', '/consult')
-    start()
-  }
-  start()
-  const bubble = (text, who) => {
-    const p = document.createElement('p')
-    p.className = 'bubble ' + who
-    p.textContent = text
-    chat.append(p)
-    chat.scrollTop = chat.scrollHeight
-    return p
-  }
-  hand.onclick = () => {
-    const key = crypto.randomUUID()
-    const files = [...uploads.items.values()]
-    confirmSheet.innerHTML = `<form class="stack" id="handoff-form">
-      <h2 id="handoff-title">提交给${esc(doctor)}</h2>
-      <label class="field"><span>问题内容</span><textarea required name="question" rows="4" maxlength="4000">${esc(input.value.trim() || lastQuestion)}</textarea></label>
-      ${files.length ? `<div class="send-files"><h3>随附材料</h3>${files.map(x => `<div class="between">
-        <label class="check-line"><input type="checkbox" name="file" value="${x.id}" checked><span>${esc(x.name)}</span></label>
-        <button type="button" class="text-action" data-drop="${x.id}">移除</button></div>`).join('')}</div>` : ''}
-      ${errorLine}<footer class="dialog-footer"><button type="button" class="btn" id="cancel-hand">取消</button>
-      <button type="submit" class="btn primary">确认提交</button></footer></form>`
-    const sheet = confirmSheet.querySelector('form')
-    const cancel = sheet.querySelector('#cancel-hand')
-    cancel.onclick = () => confirmSheet.close()
-    const confirm = sheet.querySelector('[type=submit]')
-    const save = async fn => {
-      if (confirm.disabled) return
-      sheet.inert = confirm.disabled = true
-      confirmSheet.oncancel = event => event.preventDefault()
-      try {
-        await fn()
-      } catch (e) {
-        if ([401, 404, 409].includes(e.status)) return failure(e)
-        const error = sheet.querySelector('.error')
-        error.textContent = e.status ? e.message : '连接失败，请重试'
-        error.hidden = false
-      } finally {
-        sheet.inert = confirm.disabled = false
-        confirmSheet.oncancel = null
-      }
-    }
-    for (const b of sheet.querySelectorAll('[data-drop]')) b.onclick = () => save(async () => {
-      const id = Number(b.dataset.drop)
-      await request('consult/upload', { ...round, delete: id })
-      uploads.remove(id)
-      syncFiles()
-      b.parentElement.remove()
-      if (!uploads.items.size) sheet.querySelector('.send-files').remove()
-    })
-    sheet.onsubmit = event => {
-      event.preventDefault()
-      const values = new FormData(sheet)
-      const selected = values.getAll('file').map(Number)
-      save(async () => {
-        const question = values.get('question').trim()
-        await request('consult/handoff', { ...round, request_id: key, confirmed: true, question, files: selected })
-        for (const id of selected) uploads.remove(id)
-        syncFiles()
-        confirmSheet.close()
-        confirmSheet.replaceChildren()
-        input.value = lastQuestion = ''
-        chat.querySelector('.chat-intro')?.remove()
-        bubble('已提交给' + doctor + ' · 已收到', 'receipt')
-      })
-    }
-    confirmSheet.showModal()
-  }
-  form.onsubmit = event => {
-    event.preventDefault()
-    const content = input.value.trim()
-    if (!content || send.disabled || send.hidden) return
-    const current = round
-    run(send, async () => {
-      lastQuestion = content
-      input.value = ''
-      if (project) project.disabled = true
-      chat.querySelector('.chat-intro')?.remove()
-      bubble(content, 'mine')
-      const pending = bubble('正在回复…', 'reply')
-      try {
-        const { answer } = await request('consult/chat', { ...current, content })
-        pending.textContent = answer
-        chat.scrollTop = chat.scrollHeight
-      } catch (error) {
-        if (!pending.isConnected) return
-        pending.remove()
-        if (error.status === 503 || !error.status) {
-          bubble('AI 暂不可用。' + data.doctor_contact + ' · ' + data.doctor_hours, 'reply')
-        } else throw error
-      } finally {
-        if (project) project.disabled = false
-      }
-    })
-  }
-}
-
 async function open() {
   if (taskPage) return task()
   if (!consult) return invite()
   const eid = new URLSearchParams(location.search).get('eid')
   const data = await request('consult/session' + (eid ? '?eid=' + encodeURIComponent(eid) : ''))
   if (!data.projects) return notice(assistant, data.message, 'info', unbindButton)
-  conversation(data)
+  clearFiles = conversation(data, { root, doctor, assistant, main, request, run, failure, unbind, dialog: confirmSheet, errorLine })
 }
 
 root.onclick = event => {

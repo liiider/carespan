@@ -7,14 +7,19 @@ from care import observed_values
 from catalog import one, rows, scalar
 from core import day, stamp
 
-SURVEY = re.compile('问卷|题目|题干|选了|答案|填[写答]|量表|选择|答了|看清|提交|体验|所选|作答|选项|勾选')
+SURVEY = re.compile('问卷|随访表|题目|题干|选了|答案|填[写答了]|量表|选择|答了|看清|提交|体验|所选|作答|选项|勾选')
 TASKS = re.compile('任务|待办|完成|随访|随诊|待做|打卡|已办|逾期|嘱托')
 FOLLOW = re.compile('随访|随诊')
 BOOKING = re.compile('预约|复诊|日程|哪一天|下次复查')
-PATH = re.compile('旅程|推荐|个人随访安排|当前阶段计划|随访计划|随访契约|下次随访|下次随诊|下次安排|安排|计划')
-REPLY = re.compile('回复|反馈|回了|怎么说|答复|回执')
-REPORT = re.compile('报告|原件|附件|化验单')
-STATUS = re.compile('交上|提交|收到|已阅|看了|收到了|转交|上传|进度|交了|交过|交没|收没|交给')
+PATH = re.compile('旅程|推荐|个人随访安排|当前阶段计划|随访计划|随访契约|下[一]?[次回趟].{0,4}随[访诊]|下次安排|安排|计划|随[访诊].{0,5}(哪天|时间|日期|几号|什么时候)')
+REPLY = re.compile('回复|反馈|回了|回我|回过|怎么说|说了什么|答复|回应|回信|回执|医生.{0,3}回没')
+REPORT = re.compile('报告|原件|附件|化验单|检查单|检验单|片子|报告单|拍的片')
+STATUS = re.compile('交上|提交|收到|已阅|看了|看到|看过|转交|上传|进度|交了|交过|交没|收没|交给|收着|查收|传成功|传上|发过去|交成功|传过去')
+INSTRUCTIONS = re.compile('要带|需要带|带哪些|准备|如何上传|怎么上传|注意事项|如何提交|怎么提交|要提交什么|需要.{0,4}材料|哪些报告|'
+                          '(?:还要|需要|要不要|要再|需不需要).{0,4}(?:补充|带|发|传|交|原件|报告)|如何补|怎么补|补哪些')
+PAST_FORM = re.compile('选了什么|填了什么|怎么[填写选]的|上次.{0,12}(?:作答|答了|选择|填了|选了)|我.{0,4}(?:上次|之前)的答案')
+OUTSTANDING = re.compile('还(?:要|需[要]?|得)(?:做|填|交)什么|(?:待交|待填写|待提交|没交|未交|未完成).{0,4}(?:任务|问卷|随访表)|'
+                         '(?:任务|问卷|随访表).{0,4}(?:没交|没填|没做|没完成|未交|待交|待提交|未提交|未完成)')
 
 
 def match_progress(c, eid, q):
@@ -40,6 +45,23 @@ def patient_answer(s, eid, question):
     s.enrollment(eid)
     if re.search('找医生|转人工|想.{0,4}提交给医生|怎么.{0,4}转交', question):
         return '在下方输入问题，点“提交给医生”，核对问题和附件后确认提交。'
+    if PAST_FORM.search(question) and not REPORT.search(question):
+        answers = rows(s.db, """SELECT title,response,submitted FROM task WHERE eid=? AND submitted IS NOT NULL
+                    AND kind IN ('survey','scale') ORDER BY submitted DESC,id DESC""", eid)
+        named = [x for x in answers if x['title'] and x['title'] in question]
+        if not answers:
+            return '未查到您已提交的问卷或量表。'
+        latest = (named or answers)[0]
+        return latest['title'] + ' · ' + latest['submitted'][:10] + '\n' + '\n'.join(
+            x['label'] + '　' + str(x['answer']) for x in json.loads(latest['response']))
+    if (OUTSTANDING.search(question) and not REPORT.search(question)
+            and not re.search('今天|今日|明天|昨日|昨天|本周|上周', question)):
+        tasks = rows(s.db, """SELECT title,due FROM task WHERE eid=? AND submitted IS NULL AND terminated IS NULL
+            AND termination_reason IS NULL ORDER BY due,id""", eid)
+        if not tasks:
+            return '目前没有待提交的任务。'
+        return f'还有 {len(tasks)} 项待提交。\n' + '\n'.join(
+            (x['due'] or '') + '　' + x['title'] for x in tasks[:10])
     if re.search('怎么填|如何填|怎么选|题意', question):
         active = rows(s.db, """SELECT t.title,t.payload FROM task t JOIN task_link l ON l.task=t.id AND l.eid=t.eid
             WHERE t.eid=? AND t.kind IN ('survey','scale') AND t.submitted IS NULL AND t.terminated IS NULL
@@ -57,14 +79,18 @@ def patient_answer(s, eid, question):
     reply = REPLY.search(question)
     report = REPORT.search(question)
     status = STATUS.search(question)
-    instruction = re.search('要带|需要带|带哪些|准备|如何上传|怎么上传|注意事项|如何提交|怎么提交|要提交什么|需要.{0,4}材料|哪些报告', question)
     # “我已经交过了”常是材料问题的背景。只在确实询问提交状态时优先返回回执。
-    check_status = re.search('交上|收到了?[没吗嘛]|收到没有|交过了?[没吗嘛]|交了吗|[有收]没有收到|是否收到|回执', question)
-    if not reply and instruction and not check_status:
+    check_status = re.search('交上|收到了?[没吗嘛]|交过了?[没吗嘛]|交了吗|有没有收到|是否收到|回执', question)
+    if not reply and INSTRUCTIONS.search(question) and not check_status:
         return None
-    plan = re.search('安排|计划|下次随访|下次随诊', question) and not re.search('方案|原文|通用', question)
+    plan = PATH.search(question) and not re.search('方案|原文|通用|旅程|推荐|契约', question)
     booking = re.search('预约|复诊|下次复查', question)
     if not (reply or report or status or plan or booking or re.search('内部备注|内部记录|未公开', question)):
+        if (re.search('今天|今日', question) and re.search('任务|待办|待交|还要交|没交', question)
+                and not re.search('昨日|昨天|明天|上周|本周', question)):
+            tasks = rows(s.db, """SELECT title FROM task WHERE eid=? AND due=? AND submitted IS NULL
+                                  AND terminated IS NULL AND termination_reason IS NULL ORDER BY id""", eid, day())
+            return f'今日待办 {len(tasks)} 项。' + '、'.join(t['title'] for t in tasks[:10])
         return None
     data, date, ambiguous = match_progress(s.db, eid, question)
     parts = []

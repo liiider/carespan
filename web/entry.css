@@ -160,3 +160,77 @@ h1 { font-size: 28px; }
 .single .measure-time .result:disabled { opacity: .45; }
 .report-date { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 14px; padding-bottom: 8px; }
 .single .report-date input { flex: 1; min-width: 145px; max-width: 100%; font-size: 16px; }
+
+/* 固定咨询只显示当前项目和本轮对话。 */
+.consult-bar h1 { font-size: 18px; }
+.consult-bar .project-name, .consult-bar #project { font-size: 14px; }
+.chat-intro { padding: min(5vh, 40px) 10px 4px; max-width: 340px; }
+.chat-intro h2 { font-size: 22px; }
+.chat-intro p { font-size: 16px; margin: 10px auto 0; line-height: 1.65; color: var(--muted); }
+.chat-intro .status-icon { margin-bottom: 16px; }
+.quick-ask { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; flex: none; }
+.quick-ask button { padding: 8px 14px; font-size: 15px; color: var(--dark); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-pill); min-height: 44px; }
+.dialogue .progress + .quick-ask { margin: auto 0 0; padding-top: 10px; }
+.progress .receipt .badge { font-size: 14px; }
+.progress p, .dialogue .bubble, .ask-bar #ask textarea { font-size: 17px; }
+.progress small { font-size: 14px; }
+.progress > div { padding-block: 13px; }
+.progress h3 { font-size: 16px; color: var(--ink); }
+.dialogue .bubble { border-radius: 16px; flex: none; }
+.dialogue .mine { border-bottom-right-radius: 5px; }
+.dialogue .reply { border-bottom-left-radius: 5px; }
+.bubble .reply-source { font-size: 14px; display: block; padding-top: 8px; margin-top: 8px; color: var(--muted); border-top: 1px solid var(--line); }
+.bubble.urgent { background: var(--danger-bg); color: var(--danger); }
+.bubble .reply-transfer { margin-right: 16px; font-size: 16px; }
+.bubble .reply-transfer:last-child { margin-right: 0; }
+.ask-bar { padding-top: 10px; }
+.ask-bar #ask textarea { min-height: 46px; }
+.ask-bar p:not(.error) { font-size: 13px; line-height: 1.5; }
+.choose-tools, .choose-tools button { display: flex; align-items: center; gap: 6px; }
+.choose-tools { gap: 20px; }
+.choose-tools .text-action, #handoff { font-size: 16px; }
+.ask-tools { flex-wrap: wrap; gap: 0 6px; }
+.ask-tools .primary { padding-inline: 14px; }
+.ask-tools .text-action:not(.primary) { padding-inline: 0; }
+#more-dialog #clear-round, #more-dialog #data-use { border-top: 1px solid var(--line); }
+#handoff-dialog { width: min(470px, calc(100% - 24px)); max-height: 92dvh; padding: 20px; overflow-wrap: anywhere; }
+#handoff-dialog #handoff-form {
+  gap: 10px;
+  grid-template-rows: auto auto minmax(0,1fr) auto;
+  max-height: calc(92dvh - 44px);
+}
+#handoff-form .sheet-note, #handoff-form small { color: var(--muted); font-size: 14px; }
+#handoff-form .handoff-content { gap: 8px; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+#handoff-form .field > span, #handoff-form h3 { font-size: 16px; }
+#handoff-form summary { min-height: 44px; line-height: 1.5; padding-block: 10px; cursor: pointer; color: var(--dark); }
+#handoff-form :is(.report-date input, .occurred input) { width: auto; min-width: 0; max-width: 100%; font-size: 16px; min-height: 44px; }
+#handoff-form .optional-summary:empty { display: none; }
+#handoff-form .check-line { min-height: 44px; font-size: 16px; align-items: flex-start; padding-block: 10px; }
+#handoff-form .check-line input { width: 20px; height: 20px; flex: none; }
+#handoff-form .dialog-footer { border-top: 1px solid var(--line); padding-top: 12px; flex-wrap: wrap; }
+#handoff-form .file-count { margin-right: auto; min-width: 0; }
+#handoff-form .file-count:empty { display: none; }
+#handoff-form .dialog-footer .btn { font-size: 16px; min-width: 62px; }
+#handoff-form .send-files { display: grid; min-width: 0; gap: 6px; }
+.send-file + .send-file { border-top: 1px solid var(--line); }
+#handoff-form .send-file .report-date { padding-bottom: 0; }
+@media(max-width: 380px) {
+  .quick-ask { gap: 6px; }
+  .quick-ask button { padding: 6px 10px; }
+  .choose-tools { gap: 12px; }
+  .choose-tools button { gap: 3px; }
+  .choose-tools .text-action, #handoff { font-size: 15px; }
+  .ask-bar p:not(.error) { font-size: 12px; }
+  #handoff-dialog { padding: 16px; }
+  #handoff-form .dialog-footer { gap: 8px; }
+  #handoff-form .dialog-footer .btn { padding-inline: 12px; }
+  .dialogue { padding: 12px; }
+}
+@media(max-height: 520px) {
+  #handoff-form .handoff-content { grid-row: 3; }
+  #handoff-form .sheet-note { display: none; }
+  #entry .consult-bar { padding-block: 4px; }
+  #entry .ask-bar { padding-block: 6px; }
+  #ask textarea { max-height: 72px; }
+  .ask-bar #files { max-height: 60px; }
+}

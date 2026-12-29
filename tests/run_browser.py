@@ -17,7 +17,7 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('course', 'knowledge', 'drafts', 'reuse')
+DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
 
@@ -68,7 +68,7 @@ def run(name, output):
     with tempfile.TemporaryDirectory(prefix='qa-' + name + '-') as folder:
         path = Path(folder) / (Path(folder).name + '.sqlite3')
         workspace.initialize(path, SUITES[name])
-        provider = None if name == 'm1' else {'model': 'qa-m0-mock'}
+        provider = None if name in ('m1', 'continuity') else {'model': 'qa-m0-mock'}
         with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop', *DIGITAL)) as server:
             print(name, path.stem, flush=True)
             worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
@@ -95,6 +95,9 @@ if __name__ == '__main__':
     os.umask(0o077)
     output = Path(tempfile.mkdtemp(prefix='qa-carespan-screens-'))
     print('本机检查结果', output, flush=True)
-    with patch.object(model, 'complete', mock_answer), patch.object(model, 'select_tools', return_value={'names': []}):
-        for suite in args.suites or SUITES:
+    for suite in args.suites or SUITES:
+        if suite == 'continuity':
+            run(suite, output)
+            continue
+        with patch.object(model, 'complete', mock_answer), patch.object(model, 'select_tools', return_value={'names': []}):
             run(suite, output)

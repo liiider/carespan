@@ -111,13 +111,36 @@ def messages(s, eid, view):
     return [{'role': 'system', 'content': SYSTEM}, {'role': 'user', 'content': j(prompt)}]
 
 
+def record_summary(facts, focus, plans):
+    def point(item, unit):
+        source = '档案 ' + str(item['document']) if item.get('document') else '回执 ' + str(item['todo'])
+        result = '未测' if item['value'] is None else (str(item['value'])[:80] + ' ' + unit).strip()
+        return f"{item['observed'][:16]} {result}（{item['category']} · {source}）"
+
+    lines = []
+    if focus:
+        lines.append(f"回执 {focus['回执']} · " + (focus.get('患者转交原话') or focus['事项'])[:200])
+    for x in facts['上次以来的变化'][:3]:
+        prev = x.get('previous')
+        before = point(prev, x['unit']) + ' → ' if prev else ''
+        lines.append(x['label'] + '　' + before + point(x['current'], x['unit']))
+    for note in facts['随访记录'][:1]:
+        lines.append(f"{note['来源']} · 档案 {note['档案']}　{note['原文'][:120]}")
+    for response in facts['对应反馈'][:1]:
+        lines.append(f"已公开 · 回执 {response['回执']}　{response['医生回复'][:120]}")
+    lines.append(f"医生待处理 {facts['医生待处理数']} 项，患者待交 {facts['患者待提交数']} 项。")
+    for gap in facts['待补充与待核实'][:2]:
+        lines.append('待核对　' + gap['text'][:120])
+    lines.append('下一步　' + (plans[0]['due'] + ' ' + plans[0]['content'][:120] if plans else '暂未安排'))
+    return '\n'.join(lines)[:2000]
+
+
 def fallback(view, order=gateway.DRAFT_LAYOUT):
     """模型未启用或输出不合用时按真实记录整理。日期始终让医生选。"""
     facts = view['facts']
     focus = facts.get('本次待办') or next(iter(facts['近期病程']), {})
     reports = [x for x in facts['原始资料'] if x['回执'] == focus.get('回执')]
     plans = facts['个人随访安排'] if isinstance(facts['个人随访安排'], list) else []
-    gaps = facts['待补充与待核实']
     received = ''
     if focus:
         received = '已收到您的' + ('问题' if focus.get('患者转交原话') else '随访资料') + '。'
@@ -138,12 +161,7 @@ def fallback(view, order=gateway.DRAFT_LAYOUT):
     needs = missing or (['已提交的原件'] if reports else ['监测记录'] if facts['监测序列'] else
                         ['上次沟通的问题'] if focus else ['随访需求与联系方式'])
     plan = '下次随访核对' + '、'.join(needs) + '。'
-    summary = (f"回执 {focus['回执']} · {focus.get('患者转交原话') or focus['事项']}" if focus else
-               f"当前有 {len(facts['随访记录'])} 条近期随访记录")
-    summary += f"。医生待处理 {facts['医生待处理数']} 项，患者待交 {facts['患者待提交数']} 项。"
-    if gaps:
-        summary += gaps[0]['text']
-    return dict(summary=summary, reply=reply[:4000], plan=plan)
+    return dict(summary=record_summary(facts, focus, plans), reply=reply[:4000], plan=plan)
 
 
 def parse(raw, view):

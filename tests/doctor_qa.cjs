@@ -6,7 +6,7 @@ const { chromium } = require(process.env.PW || 'playwright')
 const base = 'http://127.0.0.1:' + Number(process.env.TEST_PORT)
 const out = process.env.ARTIFACTS
 const checks = [], errors = []
-const interrupted = new WeakSet()
+const interrupted = new WeakMap()
 const click = (p, name) => p.getByRole('button', { name, exact: true }).click()
 const show = (p, text) => p.getByText(text, { exact: true }).first().waitFor()
 const heights = { 320: 568, 390: 844, 1024: 768, 1350: 900 }
@@ -29,7 +29,10 @@ async function page(browser, width = 390) {
   })
   p.on('console', m => {
     const pathname = new URL(m.location().url || base).pathname
-    if (interrupted.has(p) && pathname === '/api/public/task-submit' && m.text().includes('ERR_INTERNET_DISCONNECTED')) return
+    if (interrupted.get(p)?.has(pathname) && m.text().includes('ERR_INTERNET_DISCONNECTED')) {
+      interrupted.get(p).delete(pathname)
+      return
+    }
     if (['warning', 'error'].includes(m.type()) && !(pathname === '/api/doctor/home' && /401/.test(m.text()))) {
       errors.push(pathname + ' ' + m.text())
     }
@@ -106,12 +109,18 @@ async function run(test) {
     await browser.close()
   }
 }
-async function loseSubmitResponse(p) {
-  interrupted.add(p)
-  await p.route(base + '/api/public/task-submit', async route => {
+async function loseSubmitResponse(p, pathname = '/api/public/task-submit') {
+  interrupted.set(p, new Set([pathname]))
+  await p.route(base + pathname, async route => {
     const saved = await route.fetch()
     assert.equal(saved.status(), 200)
     await route.abort('internetdisconnected')
   }, { times: 1 })
 }
-module.exports = { assert, api, base, click, day, loseSubmitResponse, page, register, run, show, snap }
+async function disconnect(p, ...paths) {
+  interrupted.set(p, new Set(paths))
+  for (const endpoint of paths) {
+    await p.route(base + endpoint, route => route.abort('internetdisconnected'), { times: 1 })
+  }
+}
+module.exports = { assert, api, base, click, day, disconnect, loseSubmitResponse, page, register, run, show, snap }

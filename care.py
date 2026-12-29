@@ -93,6 +93,7 @@ def binding_revoke(s, d):
     s.medical()
     mid = s.member(d.get('member'))['id']
     s.db.execute('UPDATE device_binding SET revoked=? WHERE member=? AND revoked IS NULL', (stamp(), mid))
+    s.db.execute("DELETE FROM staged_file WHERE member=?", (mid,))
     return {'member': mid, 'bound': False}
 
 
@@ -211,7 +212,7 @@ def consult_session(c, device, eid=None):
     if eid is None and len(projects) == 1:
         eid = projects[0]['eid']
     progress = inbox.public_progress(c, eid) if eid else {}
-    return {**doctor, 'projects': projects, **progress}
+    return {**doctor, 'projects': projects, 'today': day(), **progress}
 
 
 def workbench(s, _):
