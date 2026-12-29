@@ -146,6 +146,8 @@ def describe(s, a, d):
         dep['origin_version'] = json.loads(dep.pop('origin'))['version']
     if v['engine'] != '既有页区' or ver != f['current']:
         a['meta'] = metadata(v, values)
+    else:
+        show_legacy_size(a, v['size'])
     a.update(version=ver, versions=versions, title=v['title'], filename=v['filename'],
              category=Path(v['filename']).suffix[1:].upper() or a['category'],
              head=f['head'], revision=f['revision'], disabled=bool(f['disabled']),
@@ -157,6 +159,12 @@ def describe(s, a, d):
         index = integer(d.get('page') or (matches or [values[0]['page']])[0])
         a['page'] = found(next((p for p in values if p['page'] == index), None), '页区')
     return a
+
+
+def show_legacy_size(asset, size):
+    # 旧版把不足半 KB 的原件标为 0 KB。只纠正展示，保留当时的元数据。
+    if size and size < 1024:
+        asset['meta']['size'] = f'{size} B'
 
 
 def metadata(v, pages):

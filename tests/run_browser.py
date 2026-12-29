@@ -17,9 +17,9 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
           'files': 'blank', 'wiki':'blank', 'portfolio':'blank', 'formats': 'blank'}
@@ -79,7 +79,18 @@ def run(name, output, *, local=None):
                 print('跳过 formats，需要本机独立 Docling 服务及离线权重', flush=True)
                 return
             subprocess.run([str(py), '-IB', str(ROOT / 'tests/docling_samples.py'), folder], check=True, timeout=30)
-        if name == 'reader':
+        if name == 'recovery':
+            import care
+            from contextlib import closing
+            from catalog import connect
+            from core import Scope, DOCTOR
+            import qa_migration
+            qa_migration.exercise(path)
+            with closing(connect(path)) as c,c:
+                doc=Scope(c,DOCTOR)
+                patients = [dict(path=care.invite_create(doc,dict(kind='rebind',member=i,hours=1))['link'])
+                            for i in (1,2)]
+        elif name == 'reader':
             from contextlib import closing
             import qa_demo
             from catalog import connect
@@ -133,9 +144,9 @@ def run(name, output, *, local=None):
                     env['QA_QUESTIONS'] = j([q.PREPARE, q.MISSING, q.RECEIVED, q.NEXT, q.TRIPLE])
                 if name == 'formats':
                     env['QA_FILES'] = folder
-                if name in ('reader','demo','intents'):
+                if name in ('reader','demo','intents','recovery'):
                     env['TEST_INVITES'] = j([p['path'] for p in patients])
-                with app.patient_site(server, 0 if name in ('site', 'demo', 'reader', 'intents') else None) as site:
+                with app.patient_site(server, 0 if name in ('site', 'demo', 'reader', 'intents','recovery') else None) as site:
                     env['TEST_PATIENT_PORT'] = str(site.server_port) if site else ''
                     subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
                 if name in ('files', 'formats','wiki','portfolio'):

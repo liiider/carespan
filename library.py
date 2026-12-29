@@ -19,7 +19,9 @@ def asset(s, ref, kind=None):
 def listing(s, d):
     s.medical()
     q = text(d.get('q', ''), '搜索', 200, True).lower()
-    items = rows(s.db, """SELECT a.*,f.head,f.disabled,f.revision,v.state AS parse_state,v.error AS parse_error,
+    items = rows(s.db, """SELECT a.*,f.head,f.disabled,f.revision,
+                  (SELECT size FROM kb_version WHERE ref=a.ref AND version=a.current AND engine='既有页区') AS legacy_size,
+                  v.state AS parse_state,v.error AS parse_error,
                   v.filename AS latest_filename,v.title AS latest_title,EXISTS(SELECT 1 FROM article_draft d WHERE d.ref=a.ref) AS draft
                   FROM asset a LEFT JOIN kb_file f ON f.ref=a.ref
                   LEFT JOIN kb_version v ON v.ref=f.ref AND v.version=f.head
@@ -27,7 +29,11 @@ def listing(s, d):
                   OR EXISTS(SELECT 1 FROM page p WHERE p.ref=a.ref AND instr(lower(p.body),?))
                   OR EXISTS(SELECT 1 FROM edition e WHERE e.ref=a.ref AND e.ver=a.current AND instr(lower(e.content),?))
                   ORDER BY a.rowid""", q, q, q)
-    return [hydrate(r, 'meta') for r in items]
+    for row in items:
+        size = row.pop('legacy_size')
+        hydrate(row, 'meta')
+        files.show_legacy_size(row, size)
+    return items
 
 
 def detail(s, d):
