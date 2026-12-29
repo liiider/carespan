@@ -187,7 +187,7 @@ class Family(WorkspaceTest):
         after = care.overview(self.doc, {'eid': 1})
         self.assertEqual([len(after[k]) for k in ('tasks', 'documents', 'jobs', 'assessments',
                                                   'decisions', 'observations')], [1, 2, 3, 0, 0, 0])
-        self.assertEqual([x['kind'] for x in after['documents']], ['打卡', '量表'])
+        self.assertEqual([x['kind'] for x in after['documents']], ['打卡', '问卷'])
         self.assertIsNone(after['enrollment']['stage'])
         self.failure(care.end_care, self.patient, {'eid': 1, 'state': '已完成'})
         with self.db:

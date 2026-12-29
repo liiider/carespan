@@ -1,25 +1,74 @@
-<svg viewBox="0 0 520 267" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
-<defs>
- <pattern id="w" width="19" height="24" patternUnits="userSpaceOnUse"><rect x="2" y="4" width="12" height="16" rx="1" fill="#175664"/></pattern>
- <pattern id="s" width="27" height="29" patternUnits="userSpaceOnUse"><rect x="2" y="3" width="23" height="20" fill="#28757e"/></pattern>
- <linearGradient id="f" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#c0eee1"/><stop offset="1" stop-color="#77c4be"/></linearGradient>
- <g id="tree"><path d="M0 0C-45-1-22-93-4-108Q0-112 4-108C22-93 45-1 0 0Z" fill="#137773"/><path d="M0-78V15M0-45-13-65M0-26 14-49" stroke="#9edbd0" stroke-width="1.3"/></g>
-</defs>
-<circle cx="379" cy="98" r="69" fill="#c7ece6" opacity=".09"/><circle cx="379" cy="98" r="55" fill="#b2e5da" opacity=".15"/>
-<path d="M0 144Q81 97 177 139T342 128T520 120V267H0Z" fill="#265661"/>
-<path d="M0 163Q100 157 167 177T416 153L520 146V267H0Z" fill="#1f7f82"/>
-<path d="M61 134H245V244H61Z" fill="#73beb9"/><path d="M61 134 87 114H252L245 134Z" fill="#a0dbd5"/>
-<path d="M61 134 42 155V221L61 244Z" fill="#29878a"/><path d="M74 144H236V216H74Z" fill="url(#w)"/>
-<path d="M185 69 230 41V245H185Z" fill="#378991"/><path d="M230 41H338V242H230Z" fill="url(#f)"/>
-<path d="M239 103H330V227H239Z" fill="url(#w)"/>
-<path d="M195 76V195M207 69V195M219 62V195" stroke="#84d8c3"/>
-<path d="M278 58H290V70H302V82H290V94H278V82H266V70H278Z" fill="#f3ffef"/>
-<path d="M307 143H457V247H307Z" fill="#99d6ca"/><path d="M308 148H455V222H308Z" fill="url(#s)"/>
-<path d="M123 184H337V245H123Z" fill="#bce4d7"/><path d="M132 194H328V210H132Z" fill="#2d767e"/>
-<path d="M161 194V210M188 194V210M215 194V210M242 194V210M269 194V210M296 194V210" stroke="#b6dfd8"/>
-<path d="M139 218H317V246H139Z" fill="#14535d"/><path d="M205 218H254V246H205Z" fill="#62aaa6"/>
-<path d="M0 213Q136 254 234 244Q403 252 520 208V267H0Z" fill="#104d56"/>
-<path d="M205 244H254L303 267H145Z" fill="#7bc5b9"/>
-<use href="#tree" transform="translate(70 222) scale(.83)"/><use href="#tree" transform="translate(105 228) scale(.61)"/><use href="#tree" transform="translate(409 233) scale(.65)"/><use href="#tree" transform="translate(456 220) scale(.94)"/>
-<path d="M27 83H105M67 76H130M412 99H502M435 91H472M122 55q8-4 14 5 3-10 13-10m-46 10q6 0 8 5 3-6 9-6" stroke="#8ccdc4" stroke-linecap="round" opacity=".75"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 336" preserveAspectRatio="none" fill="none">
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M0 32V0h32" stroke="#477aab" stroke-opacity=".22" stroke-width=".8"/>
+      <circle r="1.2" fill="#477aab" fill-opacity=".48"/>
+    </pattern>
+    <linearGradient id="fade" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".46" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".3"/>
+    </linearGradient>
+    <mask id="falloff">
+      <rect width="520" height="336" fill="url(#fade)"/>
+    </mask>
+    <radialGradient id="haze">
+      <stop stop-color="#91bfff" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#bbdaff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lens" x1="55" y1="110" x2="295" y2="350" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity=".85"/>
+      <stop offset=".46" stop-color="#bbd9fb" stop-opacity=".24"/>
+      <stop offset=".75" stop-color="#68a4f4" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2=".15">
+      <stop stop-color="#6099e3"/>
+      <stop offset=".37" stop-color="#fff"/>
+      <stop offset=".64" stop-color="#4389e1"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".48" y1=".06" x2=".61" y2="1">
+      <stop stop-color="#fff" stop-opacity=".94"/>
+      <stop offset=".24" stop-color="#eef8ff" stop-opacity=".44"/>
+      <stop offset=".55" stop-color="#a4c6f9" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#679dea" stop-opacity=".56"/>
+    </linearGradient>
+    <path id="wave" d="M-32 129C122 18 216 122 316 211S494 283 564 246"/>
+    <path id="arc" d="M-36 324C154 356 202 178 352 138Q472 106 568 249"/>
+    <g id="node">
+      <circle r="10" fill="#fff" fill-opacity=".3" stroke="#6099e3" stroke-opacity=".4"/>
+      <circle r="4.5" fill="#3986db" stroke="#fff" stroke-width="2"/>
+    </g>
+  </defs>
+  <ellipse cx="372" cy="228" rx="330" ry="224" fill="url(#haze)"/>
+  <rect width="520" height="336" fill="url(#grid)" mask="url(#falloff)"/>
+  <g stroke="#548dd1" stroke-width=".7" opacity=".36" mask="url(#falloff)">
+    <circle cx="384" cy="288" r="222"/>
+    <circle cx="384" cy="288" r="231" stroke-dasharray="1 5" stroke-width="4"/>
+    <path d="M384 0v336M0 160h520" stroke-dasharray="3 6"/>
+  </g>
+  <path d="M-32 129C122 18 216 122 316 211S494 283 564 246v115H-32Z" fill="url(#lens)"/>
+  <use href="#wave" stroke="url(#edge)" stroke-width="1.4"/>
+  <g stroke="#6199d8" stroke-opacity=".34" stroke-width=".7">
+    <use href="#wave" y="5"/>
+    <use href="#wave" y="12"/>
+    <use href="#wave" y="21"/>
+    <use href="#wave" y="32"/>
+    <use href="#wave" y="45"/>
+  </g>
+  <path d="M-36 324C154 356 202 178 352 138Q472 106 568 249v112H-36Z" fill="url(#glass)"/>
+  <use href="#arc" stroke="#fff" stroke-width="3"/>
+  <g stroke="url(#edge)">
+    <use href="#arc" y="-6" stroke-width="1.1"/>
+    <use href="#arc" y="-16" opacity=".65"/>
+    <use href="#arc" y="-29" opacity=".42"/>
+    <use href="#arc" y="-45" opacity=".28"/>
+    <use href="#arc" y="6" opacity=".7"/>
+  </g>
+  <path d="M-28 206Q128 358 315 301T572 78" stroke="#fff" stroke-width="1.5"/>
+  <path d="M-28 211Q128 363 315 306T572 83" stroke="#548dd1" stroke-opacity=".42"/>
+  <use href="#node" x="352" y="138"/>
+  <use href="#node" transform="translate(107 308) scale(.72)"/>
+  <use href="#node" transform="translate(316 211) scale(.6)"/>
 </svg>

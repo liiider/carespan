@@ -1,0 +1,79 @@
+"""用临时工作库与模拟模型运行真实 Chromium 回归。需要 Node.js、Playwright 和 Chromium。"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import app
+import model
+import workspace
+from catalog import ROOT as CATALOG_ROOT, j
+
+SUITES = {'loop': 'empty', 'm1': 'empty', 'm05': 'pending', 'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
+
+
+def mock_answer(messages, write, cfg):
+    # 让浏览器核对真实的服务端取材和 SSE。个人预约只回显对应字段，避免混入任务日期。
+    prompt = json.loads(messages[-1]['content'])
+    data = prompt.get('当前资料', {})
+    question = prompt.get('用户提问', '')
+    facts = data.get('系统记录', {})
+    if '本次随访情况如何' in question:
+        assert 'INTERNAL-ONLY-SECRET' not in j(messages) and 'HIDDEN-REPLY' not in j(messages)
+        reply = '、'.join(x['status'] for x in facts['提交状态']) + '。' + '。'.join(
+            x['content'] for x in facts['医生公开回复'] + facts['个人随访安排'])
+    elif '复诊' in question:
+        reply = facts['个人复诊预约']
+    elif '只报' in question and '任务统计' in facts:
+        stats = facts['任务统计']
+        reply = f"今日待办 {stats['今日待办数']} 项，已完成 {stats['今日完成数']} 项。"
+    elif facts.get('最近填答记录'):
+        reply = j(facts['最近填答记录'])
+    else:
+        reply = '模拟助手\n' + j(data)
+        if facts.get('当前阶段') == '未记录' and '个人日期要请医生确认' in messages[0]['content']:
+            reply += '\n当前阶段未记录，个人随访日期请向医生确认。'
+    write(reply)
+    return reply, {'model': cfg['model'], 'end': 'stop'}
+
+
+def run(name, output):
+    with tempfile.TemporaryDirectory(prefix='qa-' + name + '-') as folder:
+        path = Path(folder) / (Path(folder).name + '.sqlite3')
+        workspace.initialize(path, SUITES[name])
+        provider = None if name == 'm1' else {'model': 'qa-m0-mock'}
+        with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop')) as server:
+            print(name, path.stem, flush=True)
+            worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
+            worker.start()
+            try:
+                artifacts = ROOT / 'output/playwright/ux-polish' if name == 'loop' else output / name
+                script = 'e2e_loop' if name == 'loop' else name
+                env = dict(os.environ, TEST_PORT=str(server.server_port), ARTIFACTS=str(artifacts),
+                           CARESPAN_CATALOG=str(CATALOG_ROOT))
+                subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
+            finally:
+                server.shutdown()
+                worker.join()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('suites', nargs='*', help='loop m1 m05 m0 views management browser，默认依次运行七组')
+    args = parser.parse_args()
+    if not set(args.suites).issubset(SUITES):
+        parser.error('不支持的浏览器脚本')
+    os.umask(0o077)
+    output = Path(tempfile.mkdtemp(prefix='qa-carespan-screens-'))
+    print('本机检查结果', output, flush=True)
+    with patch.object(model, 'complete', mock_answer), patch.object(model, 'select_tools', return_value={'names': []}):
+        for suite in args.suites or SUITES:
+            run(suite, output)

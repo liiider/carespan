@@ -4,6 +4,7 @@ import json
 import math
 import re
 import secrets
+import string
 import time
 from dataclasses import dataclass
 
@@ -13,6 +14,19 @@ ZONE = dt.timezone(dt.timedelta(hours=8))
 DEMO_MOBILE = '13000000001'
 DOCTOR = 'doctor'
 ARCHIVE_PROGRAM = 'P05'
+
+
+DOCTOR_DEFAULTS = {
+    'doctor_name': '张医生', 'doctor_dept': '随访门诊',
+    'doctor_contact': '请通过微信或门诊渠道联系医生', 'doctor_hours': '工作日 08:30–17:30',
+}
+
+
+def member_code(c):
+    while True:
+        code = 'CS-' + ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+        if not scalar(c, 'SELECT 1 FROM member WHERE code=?', code):
+            return code
 
 
 class Fault(Exception):
@@ -93,7 +107,7 @@ def auth(c, role, name, d):
     require(role in ('doctor', 'patient'), '登录角色无效')
     if role == 'doctor':
         require(name == 'login' and d.get('user') == 'doctor' and d.get('password') == 'demo',
-                '请使用本机演示账号 doctor 和演示密码 demo')
+                '用户名或密码错误')
         owner = DOCTOR
     else:
         owner = phone_owner(d.get('mobile'))
@@ -124,7 +138,7 @@ def hydrate(r, *keys):
     return r
 
 
-ENROLL = """SELECT e.*,m.name,m.mrn,m.sex,m.birth,m.family,p.code,coalesce(v.disease,p.disease) AS disease,p.archived,
+ENROLL = """SELECT e.*,m.name,m.mrn,m.code AS member_code,m.sex,m.birth,m.family,p.code,coalesce(v.disease,p.disease) AS disease,p.archived,
            coalesce(v.title,p.title) AS title,s.title AS stage_title
            FROM enrollment e JOIN member m ON e.member=m.id JOIN program p ON e.program=p.ref
            JOIN version v ON e.program=v.ref AND e.ver=v.ver
@@ -135,6 +149,12 @@ ENROLL = """SELECT e.*,m.name,m.mrn,m.sex,m.birth,m.family,p.code,coalesce(v.dis
 class Scope:
     db: object
     owner: str
+    bound_member: int = None
+
+    def __post_init__(self):
+        # 固定咨询仅接受绑定的单一成员，不能叠加家庭或医生权限。
+        if self.bound_member is not None:
+            require(self.owner is None, '绑定范围无效', 403)
 
     @property
     def doctor(self):
@@ -147,13 +167,15 @@ class Scope:
         require(not self.doctor, '仅患者端可用', 403)
 
     def member(self, mid):
-        r = one(self.db, 'SELECT * FROM member WHERE id=? AND (? OR family=?)', integer(mid), self.doctor, self.owner)
+        r = one(self.db, 'SELECT * FROM member WHERE id=? AND (? OR family=? OR id=?)',
+                integer(mid), self.doctor, self.owner, self.bound_member)
         found(r, '成员')
         r.pop('family')
         return r
 
     def enrollment(self, eid, active=True):
-        r = one(self.db, ENROLL + 'WHERE e.id=? AND (? OR m.family=?)', integer(eid), self.doctor, self.owner)
+        r = one(self.db, ENROLL + 'WHERE e.id=? AND (? OR m.family=? OR m.id=?)',
+                integer(eid), self.doctor, self.owner, self.bound_member)
         found(r, '入组')
         r.pop('family')
         require(not active or r['state'] == '在管', '该入组已经结束', 409)
@@ -165,8 +187,17 @@ class Scope:
             return None
         return self.enrollment(data['eid'])['id']
 
+    # 表名只能从服务端所属角色选择。调用方仍须核对具体入组。
+    @property
+    def task_table(self):
+        return 'task' if self.doctor or self.bound_member is not None else 'legacy_task'
+
+    @property
+    def document_table(self):
+        return 'document' if self.doctor or self.bound_member is not None else 'legacy_document'
+
     def task(self, task_id, active=True):
-        row = found(one(self.db, 'SELECT * FROM task WHERE id=?', integer(task_id)), '任务')
+        row = found(one(self.db, f'SELECT * FROM {self.task_table} WHERE id=?', integer(task_id)), '任务')
         self.enrollment(row['eid'], active)
         return hydrate(row, 'payload', 'response')
 
@@ -179,9 +210,9 @@ class Scope:
         return r
 
 
-def notice(c, e, content):
-    c.execute('INSERT INTO notice(member,eid,content,created) VALUES (?,?,?,?)',
-              (e['member'], e['id'], content, stamp()))
+def notice(c, e, content, task=None):
+    c.execute('INSERT INTO notice(member,eid,content,created,task) VALUES (?,?,?,?,?)',
+              (e['member'], e['id'], content, stamp(), task))
 
 
 def job(c, eid, kind, details, state='完成'):

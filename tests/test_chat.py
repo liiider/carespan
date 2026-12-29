@@ -209,3 +209,55 @@ class Assistant(unittest.TestCase):
             self.send(self.doc, self.ds, '派发一份体验问卷')
             self.send(self.doc, self.ds, '确认派发')
         self.assertFalse(self.calls)
+
+    def test_survey_status_and_answers_are_reads_even_with_dispatch_verbs(self):
+        with self.c:
+            tid = workspace.example_dispatch(self.doc, 1)
+            care.submission(self.patient, {'id': tid, 'answers': {'q1': 1}})
+            care.dispatch(self.doc, {**care.EXPERIENCE, 'title': '待填问卷', 'kind': 'survey',
+                                     'eid': 1, 'confirmed': True})
+        chosen = []
+        def select(question, prior, tools):
+            chosen.append(question)
+            return {'names': ['get_record_entry']}
+        for q in ['今天派发的体验问卷完成了吗？', '那份派发的体验问卷选了什么？', '今天派发了几份问卷？',
+                  '昨天发给患者的问卷提交了吗？', '体验问卷什么时候下发的', '请确认派发的体验问卷进度',
+                  '派发体验问卷的时间', '派发体验问卷了吗', '下发的体验问卷选了什么']:
+            with self.subTest(q=q):
+                self.assertIsNone(chat.intent(q))
+                _, context = self.send(self.doc, self.ds, q, selector=select)
+                self.assertEqual(context['channel'], 'model')
+                self.assertNotIn('confirm', context)
+                self.assertEqual(chosen[-1], q)
+                facts = json.loads(self.calls[-1][-1]['content'])['当前资料']['系统记录']
+                if '几份' in q:
+                    self.assertEqual(facts['派发问卷数'], 2)
+                if '选了' in q:
+                    self.assertEqual(facts['最近填答记录'][0]['作答'][0]['选择'], '需要更大字体')
+                if '完成了吗' in q:
+                    self.assertEqual(facts['任务统计']['已完成总数'], 1)
+        self.assertEqual(self.total('action_request'), 0)
+        self.assertEqual(self.total(), 2)
+        self.assertEqual(self.total('notice'), 2)
+
+    def test_ambiguous_or_capability_requests_do_not_authorize_dispatch(self):
+        self.send(self.doc, self.ds, '核对这次入组的任务')
+        for q in ['能否派发一份体验问卷？', '我可以下发问卷吗？', '如何给当前患者派发问卷？']:
+            self.send(self.doc, self.ds, q, selector=lambda *_: self.fail('功能咨询不选工具'))
+            self.assertEqual(len(self.calls[-1]), 2)
+            self.assertNotIn('当前项目', self.calls[-1][-1]['content'])
+        for q in ['考虑派发体验问卷', '派发体验问卷？', '已派发体验问卷', '体验问卷派发', '需要派发体验问卷吗',
+                  '派发给患者的体验问卷', '发给患者的体验问卷', '请派发一份体验问卷还是不发', '如果派发体验问卷']:
+            with self.subTest(q=q):
+                _, ctx = self.send(self.doc, self.ds, q)
+                self.assertNotIn('confirm', ctx)
+        self.assertEqual(self.total('action_request'), 0)
+        self.assertEqual(self.total(), 0)
+
+    def test_questions_inside_explicit_survey_are_not_commands(self):
+        for q in ['请帮我给当前患者下发一份单题体验问卷', '请将体验问卷派发给当前患者', '创建一份示例问卷',
+                  '请派发问卷。标题：睡眠反馈。题目：昨晚睡得如何？选项：好、一般。']:
+            with self.subTest(q=q):
+                _, ctx = self.send(self.doc, self.ds, q)
+                self.assertEqual(ctx['channel'], 'draft')
+        self.assertEqual(self.total(), 0)

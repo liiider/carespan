@@ -145,12 +145,17 @@ def statistics(s, d):
     days = integer(d.get('days', 0), 0, 30, '范围')
     require(days in (0, 7, 30), '请选择全部、近 7 天或近 30 天')
     start = day(1-days) if days else ''
+    today = day()
     people = rows(s.db, """SELECT e.id,m.name,e.state,coalesce(st.title,'未记录') AS stage,
        count(t.id) AS tasks, count(t.submitted) AS done,
-       sum(CASE WHEN t.submitted IS NULL AND t.due<? THEN 1 ELSE 0 END) overdue,
-       (SELECT count(*) FROM job WHERE eid=e.id AND created>=?) AS jobs
+       count(t.id) FILTER (WHERE e.state='在管' AND t.submitted IS NULL AND t.terminated IS NULL) AS pending,
+       count(t.id) FILTER (WHERE e.state='在管' AND t.submitted IS NULL AND t.terminated IS NULL AND t.due<?) AS overdue,
+       count(t.id) FILTER (WHERE t.submitted IS NULL AND (t.terminated IS NOT NULL OR e.state!='在管')
+                           AND t.due<substr(coalesce(t.terminated,e.ended,?),1,10)) AS historical_overdue,
+       count(t.id) FILTER (WHERE t.submitted IS NULL AND (t.terminated IS NOT NULL OR e.state!='在管')) AS terminated,
+       (SELECT count(*) FROM job WHERE eid=e.id AND coalesce(created,'')>=?) AS jobs
        FROM enrollment e JOIN member m ON m.id=e.member LEFT JOIN stage st
        ON e.program=st.ref AND e.ver=st.ver AND st.position=e.stage
-       LEFT JOIN task t ON t.eid=e.id AND t.created>=?
-       WHERE e.program=? GROUP BY e.id ORDER BY e.id DESC""", day(), start, start, ref)
-    return {'people': people, 'start': start, 'end': day()}
+       LEFT JOIN task t ON t.eid=e.id AND coalesce(t.created,'')>=?
+       WHERE e.program=? GROUP BY e.id ORDER BY e.id DESC""", today, today, start, start, ref)
+    return {'people': people, 'start': start, 'end': today}

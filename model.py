@@ -1,4 +1,5 @@
 import http.client
+import ipaddress
 import json
 import math
 import socket
@@ -60,72 +61,122 @@ def profile(provider, data, status=400):
     return dict(cfg, endpoint=endpoint_url(data.get('endpoint'), status), **generation_params(data, status))
 
 
+PRIVATE_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+
+
+def check_target(provider, endpoint, mode, status=400):
+    require(mode in ('private', 'cloud'), '部署模式无效', status)
+    if mode == 'cloud':
+        return
+    reason = '私有模式仅支持本机或内网模型'
+    require(provider != 'openai', reason, status)
+    host = urlsplit(endpoint_url(endpoint, status)).hostname
+    if host in ('localhost', '127.0.0.1', '::1'):
+        return
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError:
+        raise Fault(reason, status)
+    require(str(address) == host and any(address in net for net in PRIVATE_NETWORKS), reason, status)
+
+
 def configuration(path=None):
     try:
         cfg = profile('local', read(Path(path or MODEL_FILE)), 503)
+        check_target('local', cfg['endpoint'], 'private', 503)
         del cfg['provider']
         return cfg
     except (OSError, ValueError):
-        raise Fault('无法读取本机模型配置，请核查 local-model.json', 503)
+        raise Fault('无法读取内网模型配置', 503)
 
 
-def demo_data(path=None):
+def demo_data(path=None, *, db_path=None):
     try:
-        data = read(path or store.DEMO_FILE)
-    except FileNotFoundError:
-        if MODEL_FILE.is_file():
-            return {'provider': 'local'}
-        return {'provider': 'openai', 'profiles': {'openai': profile('openai', {'model': DEFAULT_MODEL})}}
-    except (OSError, ValueError):
-        raise Fault('无法读取 demo-model.json，请检查演示模型配置', 503)
+        raw = store.contents(path or store.config_file(db_path))
+        if raw is None:
+            return {'provider': 'local', 'profiles': {}, 'enabled': False}
+        data = json.loads(raw)
+    except ValueError:
+        raise Fault('无法读取模型配置', 503)
     require(isinstance(data, dict) and data.get('provider') in PROVIDERS and
-            isinstance(data.get('profiles', {}), dict), '演示模型配置格式有误', 503)
+            isinstance(data.get('profiles', {}), dict) and type(data.get('enabled', True)) is bool,
+            '模型配置格式有误', 503)
     if 'profiles' not in data and data['provider'] == 'openai':
         return {'provider': 'openai', 'profiles': {'openai': profile('openai', data, 503)}}
     return data
 
 
-def demo_configuration(path=None):
-    data = demo_data(path)
-    provider = data['provider']
-    saved = data.get('profiles', {}).get(provider)
-    if provider == 'local' and saved is None:
-        return configuration()
-    return profile(provider, saved, 503)
+def disabled(mode, reason='模型未启用'):
+    return {'provider': 'disabled', 'model': reason, 'deployment_mode': mode}
 
 
-def settings():
-    data = demo_data()
-    profiles = {}
-    for provider in PROVIDERS:
+def demo_configuration(path=None, *, db_path=None, deployment_mode=None):
+    mode = deployment_mode or ('private' if db_path is not None else 'cloud')
+    with store.lock:
+        data = demo_data(path, db_path=db_path)
+        if not data.get('enabled', True):
+            return disabled(mode)
+        provider = data['provider']
         saved = data.get('profiles', {}).get(provider)
-        if saved is not None:
-            cfg = profile(provider, saved, 503)
-        elif provider == 'openai':
-            cfg = profile(provider, {'model': DEFAULT_MODEL})
-        elif provider == 'local' and MODEL_FILE.exists():
-            cfg = configuration()
-        else:
-            cfg = {'model': '', 'endpoint': '', 'temperature': None, 'max_tokens': None, 'chat_template_kwargs': None}
-        profiles[provider] = dict(cfg, key_status=store.key_status(provider, cfg['endpoint']))
-    return {'provider': data['provider'], 'profiles': profiles}
+        if provider == 'local' and saved is None and db_path is None:
+            return configuration()
+        cfg = profile(provider, saved, 503)
+        check_target(provider, cfg['endpoint'], mode, 503)
+        if db_path is not None:
+            cfg.update(db_path=db_path, deployment_mode=mode)
+        return cfg
 
 
-def save_settings(data):
-    provider = data.get('provider')
-    cfg = profile(provider, data)
-    settings = demo_data()
-    profiles = settings.setdefault('profiles', {})
-    changes = store.key_change(provider, cfg['endpoint'], data.get('key', ''), data.get('clear_key', False))
-    if provider == 'openai' and not changes:
-        require(store.key_status(provider, cfg['endpoint']) == 'saved', '请填写 OpenAI API Key')
-    if provider in profiles and profiles[provider]['endpoint'] != cfg['endpoint'] and not changes:
-        changes = store.key_change(provider, cfg['endpoint'], '', True)
-    profiles[provider] = cfg
-    settings['provider'] = provider
-    changes[store.DEMO_FILE] = (j(settings) + '\n').encode()
-    store.save(changes)
-    return cfg
+def settings(db_path=None, deployment_mode=None):
+    mode = deployment_mode or ('private' if db_path is not None else 'cloud')
+    with store.lock:
+        data = demo_data(db_path=db_path)
+        profiles = {}
+        local_file = store.config_file(db_path).with_name('local-model.json') if db_path is not None else MODEL_FILE
+        for provider in PROVIDERS:
+            saved = data.get('profiles', {}).get(provider)
+            if saved is not None:
+                cfg = profile(provider, saved, 503)
+            elif provider == 'openai':
+                cfg = profile(provider, {'model': DEFAULT_MODEL})
+            elif provider == 'local' and local_file.exists():
+                if db_path is not None:
+                    store.contents(local_file)
+                cfg = configuration(local_file)
+            else:
+                cfg = {'model': '', 'endpoint': '', 'temperature': None, 'max_tokens': None, 'chat_template_kwargs': None}
+            profiles[provider] = dict(cfg, key_status=store.key_status(provider, cfg['endpoint'], db_path))
+        return {'provider': data['provider'], 'profiles': profiles, 'deployment_mode': mode,
+                'enabled': data.get('enabled', True)}
+
+
+def save_settings(data, db_path=None, deployment_mode=None):
+    mode = deployment_mode or ('private' if db_path is not None else 'cloud')
+    require(data.get('deployment_mode', mode) == mode, '部署模式由服务端设定')
+    require(type(data.get('enabled', True)) is bool, '请检查模型开关')
+    with store.lock:
+        settings = demo_data(db_path=db_path)
+        file = store.config_file(db_path)
+        if not data.get('enabled', True):
+            settings['enabled'] = False
+            store.save({file: (j(settings) + '\n').encode()})
+            return disabled(mode)
+        provider = data.get('provider')
+        cfg = profile(provider, data)
+        check_target(provider, cfg['endpoint'], mode)
+        profiles = settings.setdefault('profiles', {})
+        changes = store.key_change(provider, cfg['endpoint'], data.get('key', ''), data.get('clear_key', False), db_path)
+        if provider == 'openai' and not changes:
+            require(store.key_status(provider, cfg['endpoint'], db_path) == 'saved', '请填写 OpenAI API Key')
+        if provider in profiles and profiles[provider]['endpoint'] != cfg['endpoint'] and not changes:
+            changes = store.key_change(provider, cfg['endpoint'], '', True, db_path)
+        profiles[provider] = cfg
+        settings.update(provider=provider, enabled=True)
+        changes[file] = (j(settings) + '\n').encode()
+        store.save(changes)
+        if db_path is not None:
+            return dict(cfg, db_path=db_path, deployment_mode=mode)
+        return cfg
 
 
 def payload(cfg, messages):
@@ -143,18 +194,24 @@ def connection(cfg, spec, timeout):
     headers = {'Content-Type': 'application/json',
                'Accept': 'text/event-stream' if spec['stream'] else 'application/json'}
     provider = cfg.get('provider')
+    require(provider != 'disabled', cfg['model'], 503)
+    require(cfg.get('endpoint'), '模型未配置', 503)
+    mode = cfg.get('deployment_mode', 'cloud')
+    check_target(provider, cfg.get('endpoint'), mode, 503)
     remote = provider == 'openai'
     name = 'OpenAI' if remote else '自定义模型' if provider == 'custom' else '内网模型'
     if remote:
         require(cfg.get('endpoint') == OPENAI_ENDPOINT, 'OpenAI 请求地址与官方端点不符', 503)
     if provider:
-        key = store.stored_key(provider, cfg['endpoint'])
-        require(key or not remote, '尚未设置 OpenAI 密钥，请在医生端点击“演示医生”填写 API Key', 503)
+        with store.lock:
+            key = store.stored_key(provider, cfg['endpoint'], cfg.get('db_path'))
+        require(key or not remote, '尚未设置 OpenAI 密钥', 503)
         if key:
             headers['Authorization'] = 'Bearer ' + key
     url = urlsplit(cfg['endpoint'])
     cls = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
-    client = cls(url.hostname, url.port, timeout=timeout)
+    host = '127.0.0.1' if mode == 'private' and url.hostname == 'localhost' else url.hostname
+    client = cls(host, url.port, timeout=timeout)
     try:
         client.request('POST', url.path, body=j(spec).encode(), headers=headers)
         response = client.getresponse()
@@ -162,7 +219,7 @@ def connection(cfg, spec, timeout):
             reason = f'{name} 请求失败（HTTP {response.status}），请稍后重试'
             if remote:
                 reason = {400: 'OpenAI 未接受请求，请核查模型参数或对话长度',
-                          401: 'OpenAI 密钥无效或已失效，请在医生端点击“演示医生”更新 API Key',
+                          401: 'OpenAI 密钥无效或已失效',
                           403: 'OpenAI 项目没有访问权限，请核查项目与模型授权',
                           404: '当前 OpenAI 项目无法使用此模型，请核查模型名称及权限',
                           429: 'OpenAI 请求受限，请查看项目额度或稍后重试'}.get(response.status, reason)
@@ -194,7 +251,7 @@ def selection_request(cfg, question, previous, tools):
 
 
 def select_tools(question, previous, tools, cfg=None):
-    cfg = cfg or configuration()
+    cfg = cfg or disabled('private')
     started = time.monotonic()
     spec = selection_request(cfg, question, previous, tools)
     try:
@@ -218,7 +275,7 @@ def select_tools(question, previous, tools, cfg=None):
 
 
 def complete(messages, on_delta, cfg=None, timeout=80):
-    cfg = cfg or configuration()
+    cfg = cfg or disabled('private')
     spec = payload(cfg, messages)
     started = time.monotonic()
     elapsed = lambda: round((time.monotonic() - started) * 1000)

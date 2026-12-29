@@ -1,20 +1,23 @@
 import {
   $, app, actions, state, esc, icon, mark, button, empty, go, searchBox,
 } from './ui.js'
+import { workbench } from './workbench.js'
 import { openSettings } from './settings.js'
 import { planView, editProgram } from './programs.js'
 import { peopleView, caseView } from './case.js'
 import { knowledgeView } from './library.js'
 import { assistantView, openDrawer, disconnect } from './chat.js'
 const channels = [
-  ['programs', 'tasks', '疾病管理'],
+  ['workbench', 'grid', '工作台'],
   ['people', 'people', '患者管理'],
-  ['knowledge', 'book', '知识空间'],
+  ['programs', 'tasks', '随访方案'],
+  ['knowledge', 'book', '知识与经验'],
   ['assistant', 'assistant', '医生助手'],
 ]
 let filter = 'all'
 let lastSearch = ''
 export function histories() {
+  if (!state.home.threads.length) return ''
   const items = state.home.threads.filter((t) => filter === 'all' || (filter === 'case' ? t.eid : !t.eid))
   return `<div class="history-head"><span>历史会话</span>${button('new-general', icon('plus', 17), 'plain', 'aria-label="新建通用会话" title="新建通用会话"')}</div>
  <div class="history-filters">${[
@@ -29,7 +32,7 @@ export function histories() {
  <div class="history-list">${items.map((t) => button('open-session', `${icon(t.eid ? 'user' : 'chat', 15)}<span>${esc(t.title)}</span>`, 'history-link', `data-id="${t.id}" data-eid="${t.eid || ''}" title="${esc(t.title)}"`)).join('') || '<p>暂无会话</p>'}</div>`
 }
 export function frame(selected, content, classes = '') {
-  if (!channels.some(([id]) => id === selected)) selected = 'programs'
+  if (!channels.some(([id]) => id === selected)) selected = 'workbench'
   const nav = channels
     .map(
       ([id, i, title]) =>
@@ -38,18 +41,18 @@ export function frame(selected, content, classes = '') {
     .join('')
   app.innerHTML = `<main class="layout">
  <aside class="sidebar" id="sidebar">
- <div class="sidebar-brand brand">${mark}随桥 <span>医生端</span></div>
+ <div class="sidebar-brand brand">${mark}随桥 <span>${state.home.legacy_qa ? '本机回归' : '医生端'}</span></div>
  <nav class="sidebar-nav" aria-label="功能频道">${nav}</nav>
  <section class="sidebar-conv">${histories()}</section>
  <footer class="sidebar-footer">
  <button type="button" class="doctor-settings" data-act="settings" aria-haspopup="dialog">
- <span class="doctor-avatar">${icon('user', 19)}</span><span class="flex"><b>演示医生</b><small>设置</small></span>${icon('next', 16)}
+ <span class="doctor-avatar">${icon('user', 19)}</span><span class="flex"><b data-doctor-name>${esc(state.home.doctor.doctor_name)}</b><small>系统设置</small></span>${icon('next', 16)}
  </button>
  ${button('logout', icon('exit'), 'plain', 'aria-label="退出登录" title="退出登录"')}</footer>
  </aside>
  ${button('menu', '', 'sidebar-shade', 'aria-label="收起菜单"')}
  <section class="work">
- <header class="compact-top">${button('menu', icon('menu', 21), 'plain', 'aria-label="打开菜单"')}<div class="brand">${mark}随桥</div><span class="muted">医生端</span></header>
+ <header class="compact-top">${button('menu', icon('menu', 21), 'plain', 'aria-label="打开菜单"')}<div class="brand">${mark}随桥</div><span class="muted">${state.home.legacy_qa ? '本机回归' : '医生端'}</span></header>
  <div id="pane" class="${classes}">${content}</div>
  </section></main>`
 }
@@ -83,7 +86,7 @@ function cards() {
   const card = (p) => `<button class="dm-program-card" data-act="program" data-id="${p.ref}" type="button">
  <div class="dm-program-head"><span class="dm-program-mark">${esc(p.disease[0])}</span><div class="dm-program-head-text"><span class="dm-program-name">${esc(p.title)}</span><span class="dm-program-disease">${esc(p.disease)} · ${esc(p.code)}</span></div><span class="card-arrow">→</span></div>
  <p class="dm-program-desc">${esc(p.description || '暂无方案说明')}</p>
- <div class="dm-program-foot" title="汇总包含导入数量和本机变化，名单只列出本机成员。"><span class="dm-program-stat"><strong>${p.active_count}</strong>在管</span><span class="dm-program-stat"><strong>${p.total_count}</strong>累计入组</span><span class="dm-program-version">${p.archived ? '已归档 · ' : ''}v${p.current}</span></div></button>`
+ <div class="dm-program-foot"><span class="dm-program-stat"><strong>${p.active}</strong>在管</span><span class="dm-program-stat"><strong>${p.local_total}</strong>累计入组</span><span class="dm-program-version">${p.archived ? '已归档 · ' : ''}v${p.current}</span></div></button>`
   $('#program-cards').innerHTML =
     (list.length
       ? `<div class="dm-grid">${list.map(card).join('')}</div>`
@@ -93,11 +96,11 @@ function cards() {
       : '')
 }
 actions.program = (b) => go('program/' + b.dataset.id)
-function dashboard() {
+function programList() {
   frame(
     'programs',
     `<section class="catalog">
- <div class="catalog-head"><div><h1>疾病管理方案</h1><p>选择方案，查看入组患者与随访阶段</p></div><span id="program-count"></span></div>
+ <div class="catalog-head"><div><h1>随访方案</h1></div><span id="program-count"></span></div>
  <div class="toolbar">${searchBox('program-search', '搜索方案名称、病种或编号', lastSearch)}${button('new-program', icon('plus', 16) + '新建方案', 'btn primary big')}</div>
  <div id="program-cards"></div></section>`,
     'scroll-pane',
@@ -115,5 +118,6 @@ export async function desktop([path, a, b, c], current) {
   if (path === 'case') return caseView(a, b, c, current, frame)
   if (path === 'knowledge') return knowledgeView(a, b, c, current, frame)
   if (path === 'assistant') return assistantView(a, current, frame)
-  return dashboard()
+  if (path === 'programs') return programList()
+  return workbench(current, frame)
 }

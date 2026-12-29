@@ -1,5 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
-<rect width="36" height="36" rx="11" fill="#00c6ac"/>
-<path d="M14 6h8v8h8v8h-8v8h-8v-8H6v-8h8Z" fill="#071a2e"/>
-<path d="M5 18h9l2.2-4.6 3.4 9.2 2.6-5.1 1.8.5h7" fill="none" stroke="#00c6ac" stroke-width="1.8" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="obsidian" x1="9" y1="2" x2="53" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#111827"/>
+      <stop offset="1" stop-color="#0055b8"/>
+    </linearGradient>
+    <linearGradient id="span" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#bfdeff"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#d8f2ff"/>
+      <stop offset="1" stop-color="#68baff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#obsidian)" d="M32 0C45 0 51.5 0 56.5 4S64 13 64 32 62 56 56.5 60 45 64 32 64 12.5 64 7.5 60 0 51 0 32 2 8 7.5 4 19 0 32 0Z"/>
+  <path d="M10 43c2-10 6-15 11-15s9 5 11 15c2-10 6-15 11-15s9 5 11 15"
+        stroke="url(#span)" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12 22Q32 12 52 22" stroke="#a6daff" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="32" cy="17" r="10" fill="url(#light)"/>
+  <g fill="#fff">
+    <circle cx="12" cy="22" r="2.5"/>
+    <circle cx="32" cy="17" r="3.4"/>
+    <circle cx="52" cy="22" r="2.5"/>
+  </g>
 </svg>

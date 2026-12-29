@@ -28,7 +28,6 @@ import {
   searchBox,
   pills,
 } from './ui.js'
-import { qrSvg } from './qr.js'
 
 let plan = null
 const back = (p) => 'program/' + p.ref
@@ -47,7 +46,7 @@ function full(p) {
   return `${detailHeader(back(p), '方案 · ' + p.title, '返回方案')}<div class="detail-body"><div class="detail-inner">
  <div class="card plan-intro"><div class="between"><h2>${esc(p.title)}</h2><div class="actions">
  ${badge(p.disease, 'pale')}${p.archived ? '' : button('edit-program', '编辑方案', 'btn primary')}
- ${button('program-archive', p.archived ? '恢复' : '归档', 'btn', 'title="归档后不能新入组，既有入组保留"')}
+ ${button('program-archive', p.archived ? '恢复' : '归档', 'btn')}
  ${button('program-delete', '删除', 'btn', exists ? 'disabled title="已有入组记录，不可删除"' : '')}</div></div>
  <p class="prose">${esc(p.description || '暂无说明')}</p><p class="muted">编号 ${esc(p.code)} · 方案版本 v${p.current}</p></div>
  <details class="card version" open><summary>方案全文 (v${p.current} · ${current.stages.length} 个阶段)</summary>${stageList(current.stages)}</details>
@@ -58,16 +57,16 @@ function planPage(p) {
     button('open-full', '查看 / 编辑方案') +
     button('metrics', '观测指标') +
     button('stats', icon('chart', 16) + '统计') +
-    button('invite', icon('qr', 16) + '二维码', 'btn', p.archived ? 'disabled' : '') +
+    (state.home.legacy_qa ? button('invite', icon('qr', 16) + '二维码', 'btn', p.archived ? 'disabled' : '') : '') +
     button('add-enrollment', icon('plus', 16) + '添加入组患者', 'btn primary', p.archived ? 'disabled' : '')
   const stages = p.versions[0].stages
   return `${detailHeader('programs', p.title, '返回列表')}<div class="detail-body"><div class="detail-inner">
  <section class="card program-info"><div class="between"><div class="row"><h2>${esc(p.title)}</h2>${badge(p.disease, 'pale')}${badge(p.archived ? '已归档' : 'v' + p.current, p.archived ? 'warn' : 'good')}</div><span class="muted">${esc(p.code)}</span></div>
  <div class="muted mt8">共 ${stages.length} 个阶段 · ${p.metrics.length} 项观测指标</div><div class="row space">${actionsHtml}</div></section>
  <section class="card">
- <div class="between"><h2>入组患者</h2><span class="muted">本地可见 ${p.people.length} 人</span></div>
- <div class="toolbar space enrollment-filters">${searchBox('en-filter', '搜索姓名 / 病历号')}<select id="status-filter" aria-label="入组状态">${options(['在管', '全部', '已完成', '已退出'], '在管')}</select><select id="stage-filter" aria-label="当前阶段">${options([['', '全部阶段'], ['none', '未记录'], ...stages.map((x) => [x.position, x.title])], '')}</select></div>
- <div id="members"></div><p class="muted mt8">方案卡片保留试用时的汇总数，列表及统计仅展示本机虚构成员。</p></section></div></div>`
+ <div class="between"><h2>入组患者</h2><span class="muted">共 ${new Set(p.people.map(x => x.member)).size} 人</span></div>
+ <div class="toolbar space enrollment-filters">${searchBox('en-filter', '姓名、编号或病历号')}<select id="status-filter" aria-label="入组状态">${options(['在管', '全部', '已完成', '已退出'], '在管')}</select><select id="stage-filter" aria-label="当前阶段">${options([['', '全部阶段'], ['none', '未记录'], ...stages.map((x) => [x.position, x.title])], '')}</select></div>
+ <div id="members"></div></section></div></div>`
 }
 function filterPeople() {
   const q = $('#en-filter').value.toLowerCase()
@@ -77,16 +76,16 @@ function filterPeople() {
     (x) =>
       (status === '全部' || x.state === status) &&
       (!stage || String(x.stage ?? 'none') === stage) &&
-      [x.name, x.mrn].some((t) => t.toLowerCase().includes(q)),
+      [x.name, x.member_code, x.mrn].some((t) => (t || '').toLowerCase().includes(q)),
   )
   $('#members').innerHTML = people.length
     ? table(
-        ['患者', '病历号', '状态', '当前阶段', '入组时间', ''],
+        ['患者', '编号 / 病历号', '状态', '当前阶段', '入组时间', ''],
         people
           .map((p) =>
             row(
               `<a href="#case/${p.id}/programs/${p.program}">${esc(p.name)}</a>`,
-              esc(p.mrn),
+              esc(p.member_code) + (p.mrn ? '<br>' + esc(p.mrn) : ''),
               badge(p.state, p.state === '在管' ? 'good' : ''),
               esc(p.stage_title || '未记录'),
               esc(p.started.slice(0, 16)),
@@ -126,7 +125,7 @@ actions['program-archive'] = () =>
   )
 actions['program-delete'] = () =>
   confirmAction(
-    '删除本地方案',
+    '删除方案',
     `确定删除“${plan.title}”？此操作不可恢复。`,
     async () => {
       await post('program-state', { ref: plan.ref, action: 'delete' })
@@ -134,11 +133,15 @@ actions['program-delete'] = () =>
     },
     '删除',
   )
-actions.invite = () => {
+actions.invite = async () => {
+  if (!state.home.legacy_qa) return
+  const gen = state.generation
+  const { qrSvg } = await import('./qr.js')
+  if (gen !== state.generation) return
   const link = location.origin + '/patient?join=' + encodeURIComponent(plan.ref)
   modal(
     '入组二维码',
-    `<div class="invitation"><h3>${esc(plan.title)}</h3>${qrSvg(link)}<p class="muted">仅在当前电脑可用，请在本机打开患者端。</p><a class="btn primary space" href="${esc(link)}" target="_blank" rel="noopener">打开入组链接 ${icon('arrow', 16)}</a></div>`,
+    `<div class="invitation"><h3>${esc(plan.title)}</h3>${qrSvg(link)}<a class="btn primary space" href="${esc(link)}" target="_blank" rel="noopener">打开入组链接 ${icon('arrow', 16)}</a></div>`,
     'small',
   )
 }
@@ -149,7 +152,7 @@ actions['add-enrollment'] = async () => {
   modal(
     '添加入组患者',
     `<form id="add-enrollment"><p class="subtle">${esc(plan.title)} · v${plan.current}</p>
- ${available.length ? `<label class="field space"><span>选择患者</span><select name="member" required>${options([['', '请选择患者'], ...available.map((x) => [x.id, x.name + ' · ' + x.mrn])], '')}</select></label>${foot('确认入组')}` : empty('暂无可加入的新成员，请先在患者端建档。')}</form>`,
+ ${available.length ? `<label class="field space"><span>选择患者</span><select name="member" required>${options([['', '请选择患者'], ...available.map((x) => [x.id, x.name + ' · ' + x.code + (x.mrn ? ' · ' + x.mrn : '')])], '')}</select></label>${foot('确认入组')}` : empty('暂无可加入此方案的患者。')}</form>`,
     'small',
   )
 }
@@ -161,6 +164,19 @@ forms['add-enrollment'] = async (f) => {
 async function stats(days) {
   const data = await get('statistics', { ref: plan.ref, days })
   const sum = (key) => data.people.reduce((a, b) => a + b[key], 0)
+  const metrics = [
+    ['总任务', 'tasks'], ['已完成', 'done'], ['当前待办', 'pending'],
+    ['当前逾期', 'overdue'], ['历史逾期', 'historical_overdue'], ['已终止', 'terminated'],
+  ]
+  const headers = ['患者 / 入组', '阶段', ...metrics.map(([label]) => label), '完成率']
+  const people = data.people.map((x) => {
+    const cells = [
+      `${esc(x.name)} · #${x.id}<br>${badge(x.state, x.state === '在管' ? 'good' : '')}`,
+      esc(x.stage), ...metrics.map(([, key]) => x[key]),
+      x.tasks ? Math.round((100 * x.done) / x.tasks) + '%' : '—',
+    ]
+    return `<tr>${cells.map((value, i) => `<td data-label="${headers[i]}">${value}</td>`).join('')}</tr>`
+  }).join('')
   modal(
     '方案统计',
     `<div class="row between"><b>${esc(plan.title)}</b>${pills(
@@ -172,19 +188,15 @@ async function stats(days) {
       days,
       'period',
     )}</div>
- <p class="muted space">本机记录 · 时间范围只影响任务和后台作业，入组与阶段始终为全量。</p>
  <div class="stats-row">${[
    ['入组', data.people.length],
    ['在管', data.people.filter((x) => x.state === '在管').length],
-   ['总任务', sum('tasks')],
-   ['已完成', sum('done')],
-   ['已逾期', sum('overdue')],
-   ['后台作业', sum('jobs')],
+   ...metrics.map(([label, key]) => [label, sum(key)]),
  ]
    .map(([label, n]) => `<div><span>${label}</span><strong>${n}</strong></div>`)
    .join('')}</div>
- ${data.people.length ? table(['患者', '阶段', '总任务', '已完成', '逾期', '完成率'], data.people.map((x) => row(esc(x.name), esc(x.stage), x.tasks, x.done, x.overdue, x.tasks ? Math.round((100 * x.done) / x.tasks) + '%' : '—')).join('')) : empty('暂无入组记录')}`,
-    'large',
+ ${people ? table(headers, people, 'stats-table') : empty('暂无入组记录')}`,
+    'full stats-dialog',
   )
 }
 actions.stats = () => stats(0)
@@ -278,7 +290,7 @@ function syncMetric(tr) {
 actions.metrics = () => {
   modal(
     '观测指标配置',
-    `<p class="muted">${esc(plan.title)} · 定义需要从档案文档中抽取的指标字段，修改仅影响本地配置。</p>
+    `<p class="muted">${esc(plan.title)}</p>
  <form id="metrics-form" class="space">${table(['字段 key', '名称', '类型', '单位', '枚举值', '正常范围', '排序', '启用', ''], (plan.metrics.length ? plan.metrics : [{}]).map(metricRow).join(''), 'metric-table')}
  <div class="between space">${button('metric-add', icon('plus', 16) + '添加指标')}<div class="actions">${button('close', '取消')}<button class="btn primary" type="submit">保存</button></div></div></form>`,
     'full metric-dialog',

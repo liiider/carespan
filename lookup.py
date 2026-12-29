@@ -295,7 +295,7 @@ def library_material(s, e, question, history, trace, tools):
     if not s.doctor:
         if not e or not re.search('患教|文章|健康教育|科普|宣教|自我监测|《', q):
             return []
-        assigned = rows(s.db, """SELECT asset AS ref,title,revision AS version,payload FROM task
+        assigned = rows(s.db, f"""SELECT asset AS ref,title,revision AS version,payload FROM {s.task_table}
                             WHERE eid=? AND kind='article' ORDER BY id DESC""", e['id'])
         return [{'kind': 'article', 'ref': t['ref'], 'title': t['title'], 'version': t['version'],
                  'place': '1', 'body': json.loads(t['payload'])['body']} for t in assigned

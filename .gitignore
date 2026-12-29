@@ -19,3 +19,7 @@ demo-model.json
 .carespan/
 .carespan.local.json
 00-*.md
+*.config/
+output/playwright/
+/CareSpan-交付/
+*.bundle

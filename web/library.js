@@ -28,25 +28,12 @@ import {
   toast,
   later,
   searchBox,
-  modelLabel,
 } from './ui.js'
-import { answers } from './patient.js'
+import { answers } from './patient-forms.js'
 const labels = {
-  literature: [
-    '文献指南',
-    '上传院内指南与文献，解析后供医生助手检索引用',
-    '份文档',
-    '搜索标题 / 正文',
-    '上传文档',
-  ],
-  scale: ['量表库', '维护可计分测评量表，供患者问卷与医生助手引用', '个量表', '搜索名称 / code', '新建量表'],
-  article: [
-    '患教文章',
-    '提前编辑并发布文章，随访计划的患教任务只能引用这里的文章',
-    '篇文章',
-    '搜索标题 / 摘要 / 正文',
-    '新建文章',
-  ],
+  literature: ['文献指南', '份文档', '搜索标题或正文', '上传文档'],
+  scale: ['量表库', '个量表', '搜索名称或代码', '新建量表'],
+  article: ['患教文章', '篇文章', '搜索标题、摘要或正文', '新建文章'],
 }
 let selected,
   asset,
@@ -87,15 +74,15 @@ function tabStrip(kind) {
 }
 function grid(records) {
   const filtered = records.filter((x) => x.kind === selected && (!category || x.category === category))
-  $('#library-count').textContent = filtered.length + ' ' + labels[selected][2]
+  $('#library-count').textContent = filtered.length + ' ' + labels[selected][1]
   $('#library-list').innerHTML = filtered.length
     ? `<div class="library-grid">${filtered.map(card).join('')}</div>`
     : empty(query ? '没有匹配的结果' : '暂无内容')
 }
 function results() {
-  const [title, sub, , placeholder, newLabel] = labels[selected]
+  const [title, , placeholder, newLabel] = labels[selected]
   const fields = [...new Set(items.filter((x) => x.kind === 'article').map((x) => x.category))]
-  return `<div class="catalog library-catalog"><div class="catalog-head"><div><h1>${title}</h1><p>${sub}</p></div><span id="library-count"></span></div>
+  return `<div class="catalog library-catalog"><div class="catalog-head"><div><h1>${title}</h1></div><span id="library-count"></span></div>
  <div class="toolbar">${searchBox('kb-search', placeholder, query)}
  ${selected === 'article' ? `<select id="article-category" aria-label="文章类别">${options([['', '全部类别'], ...fields], category)}</select>` : ''}
  ${button('new-asset', icon(selected === 'literature' ? 'upload' : 'plus', 16) + newLabel, 'btn primary big')}</div>
@@ -232,7 +219,7 @@ function articleForm(a) {
   modal(
     a ? '编辑文章' : '新建文章',
     `<form id="article-form" data-ref="${a?.ref || ''}" class="stack">
- <div class="form-grid">${field('标题', 'title', draft?.title || a?.title || '', 'required maxlength="220"')}${field('分类', 'category', draft?.category || a?.category || '', 'required placeholder="例如　监测记录"')}</div>
+ <div class="form-grid">${field('标题', 'title', draft?.title || a?.title || '', 'required maxlength="220"')}${field('分类', 'category', draft?.category || a?.category || '', 'required')}</div>
  ${area('摘要', 'summary', draft?.summary ?? a?.summary ?? '', 'rows="3"')}
  ${area('正文', 'body', draft?.body || first?.content || '', 'rows="10" required')}
  <footer class="dialog-footer">${button('close', '取消')}<button class="btn" value="draft" type="submit">保存草稿</button><button class="btn primary" value="publish" type="submit">发布</button></footer></form>`,
@@ -254,7 +241,7 @@ forms['article-form'] = async (f, b) => {
 function documentForm() {
   modal(
     '上传文档',
-    `<form id="library-file" class="stack"><p class="muted">仅使用获授权的非个人测试资料。文献保存到本机，提问时相关片段会发送至${modelLabel()}。</p>
+    `<form id="library-file" class="stack"><p class="muted">请确认已获资料使用授权。</p>
  ${field('文档标题', 'title', '', 'placeholder="留空使用文件名"')}
  <label class="field"><span>PDF 或 UTF-8 文本，最大 20 MB</span><input name="file" type="file" accept=".pdf,.txt" required></label>
  ${foot('上传文档')}</form>`,
@@ -277,8 +264,8 @@ actions['asset-state'] = (b) => {
     restore: ['恢复文章', '恢复后可再次分发。'],
     disable: ['停用量表', '已派发的问卷仍按派发时的版本计分。'],
     enable: ['启用量表', '启用后可再次分发。'],
-    delete: ['删除文档', '删除本地工作库中的文档与索引。原始归档不会改变。'],
-    retry: ['重新解析', '用原件重新提取文本，替换该本地文档现有索引。'],
+    delete: ['删除文档', '删除文档与索引？此操作不可恢复。'],
+    retry: ['重新解析', '重新解析将替换现有索引。'],
   }
   const [title, description] = details[action]
   confirmAction(title, asset.title + '\n' + description, async () => {
@@ -298,7 +285,7 @@ actions.trial = () => {
   const info = asset.versions[0].info
   modal(
     '测试 · ' + asset.title,
-    `<form id="scale-trial" data-ref="${asset.ref}"><p class="muted">以患者视角试填，仅预览分值，不会写入测评记录。</p>
+    `<form id="scale-trial" data-ref="${asset.ref}">
  ${answers(info.questions)}<div class="trial-result" aria-live="polite">请选择全部题目</div>${foot('计算结果')}</form>`,
   )
   const f = $('#scale-trial')
@@ -327,7 +314,7 @@ function questionRow(q = {}) {
  ${button('add-opt', icon('plus', 15) + '选项', 'btn small mt8')}</section>`
 }
 function bandRow([label, lo, hi, include] = []) {
-  return `<div class="editor-line band-line">${mini('label', '分级名称', label)}${mini('lo', '下界', lo, 'number')}${mini('hi', '上界', hi, 'number')}
+  return `<div class="editor-line band-line">${mini('label', '分级名称', label)}${mini('lo', '下界（含）', lo, 'number')}${mini('hi', '上界', hi, 'number')}
  <label class="check-line"><input type="checkbox" data-key="include" ${include ? 'checked' : ''}>含上界</label>${removeEditorRow()}</div>`
 }
 function alertRow([key, score, msg] = []) {
@@ -342,11 +329,10 @@ function scaleForm(a) {
     a ? '编辑量表 · 发布新版本' : '新建量表',
     `<form id="scale-form" data-ref="${a?.ref || ''}" class="stack">
  <div class="form-grid">${field('量表名称', 'title', a?.title, 'required')}${field('代码', 'category', a?.category, 'required placeholder="code"')}</div>
- <p class="subtle">单选题，所有题目相加计分。发布新版本后，已发出的任务保留原题面和原计分规则。</p>
  <div class="q-list stack">${(info?.questions || [{}]).map(questionRow).join('')}</div>
  <div>${button('add-question', icon('plus', 16) + '添加题目')}</div>
  ${field('计分维度', 'dimension', info?.dimension || '总分', 'required')}
- <div><h3>分级规则</h3><p class="muted">下界包含，是否包含上界由勾选决定。</p><div class="bands">${(info?.bounds || []).map(bandRow).join('')}</div>
+ <div><h3>分级规则</h3><div class="bands">${(info?.bounds || []).map(bandRow).join('')}</div>
  ${button('add-band', icon('plus', 16) + '添加分级', 'btn small mt8')}</div>
  <div><h3>高危提示</h3><div class="alerts">${(info?.alerts || []).map(alertRow).join('')}</div>
  ${button('add-alert', icon('plus', 16) + '添加提醒', 'btn small mt8')}</div>

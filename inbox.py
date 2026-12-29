@@ -1,0 +1,212 @@
+"""医生待办、病程和固定咨询共用的公开投影。"""
+import datetime as dt
+import json
+
+from catalog import j, one, rows, scalar
+from core import choice, date_string, day, found, hydrate, integer, require, stamp, text
+
+ACTION = {'read': '已阅', 'internal_note': '内部备注', 'public_reply': '患者回复',
+          'contact_log': '登记联系', 'schedule_next': '安排随访', 'complete': '处理结果'}
+
+
+def enqueue(c, eid, member, source, title, summary, reasons, *, task=None, handoff=None, priority=False):
+    now = stamp()
+    return c.execute("""INSERT INTO todo(eid,member,kind,priority,reasons,source_key,task,handoff,
+                        title,summary,state,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,'待处理',?,?)""",
+                     (eid, member, 'handoff' if handoff else 'submission', priority, j(reasons), source,
+                      task, handoff, title, summary, now, now)).lastrowid
+
+
+def plans(c, eid):
+    return rows(c, """SELECT due,content FROM followup_plan WHERE eid=? AND state='待发起'
+                      ORDER BY due,id""", eid)
+
+
+def sync_plan(c, eid):
+    value = '\n'.join(x['due'] + ' ' + x['content'] for x in plans(c, eid))
+    c.execute("""INSERT INTO journey_state(eid,plan,updated) VALUES(?,?,?)
+                 ON CONFLICT(eid) DO UPDATE SET plan=excluded.plan,updated=excluded.updated""",
+              (eid, value or None, stamp()))
+
+
+def public_progress(c, eid, *, date=None):
+    # 只从这个白名单投影读取。患者查询不接触操作 meta、内部记录、草稿或文件名。
+    statuses = rows(c, """SELECT t.kind,t.title,t.created,
+        CASE WHEN EXISTS(SELECT 1 FROM todo_action a WHERE a.todo=t.id AND a.eid=t.eid
+             AND a.kind='public_reply' AND a.visible_to_patient=1) THEN '医生已回复'
+             WHEN t.read_at IS NOT NULL THEN '医生已阅' ELSE '已收到' END AS status,
+        EXISTS(SELECT 1 FROM document d WHERE d.eid=t.eid AND d.task=t.task AND d.kind='报告')
+        OR EXISTS(SELECT 1 FROM handoff h WHERE h.id=t.handoff AND h.eid=t.eid AND h.files!='[]') AS report
+        FROM todo t WHERE t.eid=? AND t.kind IN ('submission','handoff')
+        AND (? IS NULL OR substr(t.created,1,10)=?) ORDER BY t.created DESC,t.id DESC LIMIT 30""", eid, date, date)
+    replies = rows(c, """SELECT t.title,a.content,a.created FROM todo_action a
+        JOIN todo t ON t.id=a.todo AND t.eid=a.eid
+        WHERE a.eid=? AND a.kind='public_reply' AND a.visible_to_patient=1
+        ORDER BY a.created DESC,a.id DESC""", eid)
+    return {'statuses': statuses, 'replies': replies, 'plans': plans(c, eid)}
+
+
+def links(c, tid, eid):
+    return rows(c, """SELECT id,expires,created,copied_at,forwarded_at,consumed_at,revoked_at,
+                     expires<=? AS expired FROM task_link WHERE task=? AND eid=? ORDER BY id DESC""",
+                stamp(), tid, eid)
+
+
+def queue(s, *, eid=None, todo_id=None):
+    s.medical()
+    result = rows(s.db, """SELECT t.*,m.name,m.code,m.mrn,v.title AS program,e.state AS enrollment_state,
+        e.started, a.score,a.band,a.alerts,h.question
+        FROM todo t JOIN enrollment e ON e.id=t.eid AND e.member=t.member JOIN member m ON m.id=t.member
+        JOIN version v ON v.ref=e.program AND v.ver=e.ver
+        LEFT JOIN assessment a ON a.task=t.task AND a.eid=t.eid
+        LEFT JOIN handoff h ON h.id=t.handoff AND h.member=t.member AND h.eid=t.eid
+        WHERE (? IS NULL OR t.eid=?) AND (? IS NULL OR t.id=?)
+        ORDER BY t.priority DESC,t.created,t.id""", eid, eid, todo_id, todo_id)
+    if not result:
+        return []
+    by_id = {x['id']: x for x in result}
+    now = dt.datetime.fromisoformat(stamp())
+    for item in result:
+        hydrate(item, 'reasons', 'alerts')
+        item['wait_minutes'] = max(0, int((now - dt.datetime.fromisoformat(item['created'])).total_seconds() // 60))
+        item['files'] = []
+    files = rows(s.db, """SELECT b.id AS todo,f.id,f.name,f.mime FROM document d
+        JOIN attachment f ON f.id=d.file AND f.eid=d.eid
+        JOIN todo b ON b.eid=d.eid AND (d.task=b.task OR f.owner='handoff:'||b.handoff)
+        WHERE d.kind='报告' AND (? IS NULL OR d.eid=?) AND (? IS NULL OR b.id=?) ORDER BY f.id""",
+                 eid, eid, todo_id, todo_id)
+    for file in files:
+        by_id[file.pop('todo')]['files'].append(file)
+    return result
+
+
+def detail(s, d):
+    s.medical()
+    tid = integer(d.get('id'))
+    result = queue(s, todo_id=tid)
+    item = found(result[0] if result else None, '待办')
+    c, eid = s.db, item['eid']
+    if item['task']:
+        task = s.task(item['task'], False)
+        require(task['eid'] == eid, '任务归属不符', 409)
+        task.pop('dedupe', None)
+        item['original'] = task
+        item['links'] = links(c, task['id'], eid)
+        item['assessment'] = one(c, 'SELECT * FROM assessment WHERE task=? AND eid=?', task['id'], eid)
+        if item['assessment']:
+            hydrate(item['assessment'], 'alerts')
+    item['actions'] = [hydrate(x, 'meta') for x in rows(c, """SELECT * FROM todo_action
+                        WHERE todo=? AND eid=? ORDER BY id DESC""", tid, eid)]
+    item['recent'] = rows(c, """SELECT created,kind,headline,file FROM document WHERE eid=?
+        UNION ALL SELECT created,'转交',question,NULL FROM handoff WHERE eid=?
+        ORDER BY created DESC LIMIT 8""", eid, eid)
+    item['plans'] = plans(c, eid)
+    return item
+
+
+def act(s, d):
+    s.medical()
+    c = s.db
+    item = found(one(c, 'SELECT * FROM todo WHERE id=?', integer(d.get('id'))), '待办')
+    tid, eid = item['id'], item['eid']
+    e = s.enrollment(eid, False)
+    require(e['member'] == item['member'], '入组归属不符', 409)
+    kind = choice(d.get('kind'), ACTION, '操作')
+    request = text(d.get('request_id', ''), '操作编号', 80, True)
+    if request:
+        history = c.execute('SELECT meta FROM todo_action WHERE todo=? AND eid=? AND kind=?', (tid, eid, kind))
+        if any(json.loads(r[0]).get('request_id') == request for r in history):
+            return detail(s, d)
+    state, due, now = item['state'], item['next_due'], stamp()
+    meta = {'doctor': scalar(c, "SELECT value FROM meta WHERE key='doctor_name'") or '医生'}
+    if request:
+        meta['request_id'] = request
+    content = ''
+    visible = kind == 'public_reply' and d.get('visible_to_patient') is True
+    if kind == 'read':
+        if item['read_at']:
+            return detail(s, d)
+        c.execute('UPDATE todo SET read_at=? WHERE id=?', (now, tid))
+    elif kind in ('internal_note', 'public_reply'):
+        content = text(d.get('content'), ACTION[kind], 4000)
+        if kind == 'public_reply' and state != '已办结':
+            state, due = '待反馈', None
+    elif kind == 'contact_log':
+        method = text(d.get('method', d.get('content')), '联系方式', 120)
+        when = timestamp(d.get('contacted_at', now))
+        require(when <= now, '联系时间不能晚于现在')
+        content = method
+        meta.update(method=method, contacted_at=when)
+        if d.get('complete') is True:
+            state, due = '已办结', None
+    elif kind == 'schedule_next':
+        require(e['state'] == '在管', '该入组已经结束', 409)
+        date = date_string(d.get('due'))
+        require(date >= day(), '随访日期不能早于今天')
+        content = text(d.get('content'), '随访内容', 1000)
+        plan = c.execute("""INSERT INTO followup_plan(eid,member,due,content,state,created,updated)
+                         VALUES(?,?,?,?,'待发起',?,?)""", (eid, item['member'], date, content, now, now)).lastrowid
+        meta.update(plan=plan, due=date)
+        sync_plan(c, eid)
+    else:
+        require(state != '已办结', '该待办已办结', 409)
+        state = choice(d.get('state', '已办结'), ('已办结', '待补充'), '处理结果')
+        if state == '待补充':
+            require(e['state'] == '在管', '该入组已经结束', 409)
+            due = date_string(d.get('next_due'))
+            require(due >= day(), '请检查跟进日期')
+            content = text(d.get('content', ''), '补充要求', 1000, True) or '待补充'
+            meta['next_due'] = due
+        else:
+            due = None
+            latest = scalar(c, """SELECT kind FROM todo_action WHERE todo=? AND eid=?
+                               AND kind IN ('public_reply','contact_log') ORDER BY id DESC LIMIT 1""", tid, eid)
+            if latest == 'contact_log' and not d.get('no_feedback'):
+                content = '已联系'
+            else:
+                content = '无需反馈 · ' + text(d.get('reason', d.get('content')), '无需反馈原因', 1000)
+    meta['state'] = state
+    c.execute("""INSERT INTO todo_action(todo,eid,kind,content,visible_to_patient,meta,created)
+                 VALUES(?,?,?,?,?,?,?)""", (tid, eid, kind, content, visible, j(meta), now))
+    if kind != 'read':
+        c.execute("""UPDATE todo SET state=?,updated=?,next_due=?,resolved_at=coalesce(resolved_at,?)
+                     WHERE id=?""", (state, now, due, now if state == '已办结' else None, tid))
+    return detail(s, d)
+
+
+def timestamp(value):
+    try:
+        when = dt.datetime.fromisoformat(str(value))
+        require(when.tzinfo is None and len(str(value)) >= 16, '请检查时间')
+        return when.isoformat(sep=' ', timespec='seconds')
+    except ValueError:
+        require(False, '请检查时间')
+
+
+def timeline(s, mid):
+    s.medical()
+    # 仅在医生主动打开患者详情时跨入组查询。个案与助手不调用这里。
+    events = rows(s.db, """WITH events(eid,at,kind,content,todo,file,status,seq) AS (
+        SELECT t.eid,t.submitted,'随访提交',t.title,b.id,NULL,b.state,t.id
+        FROM task t LEFT JOIN todo b ON b.task=t.id AND b.eid=t.eid WHERE t.submitted IS NOT NULL
+        UNION ALL SELECT d.eid,d.created,'报告',d.headline,b.id,d.file,b.state,d.id FROM document d
+        JOIN attachment f ON f.id=d.file AND f.eid=d.eid
+        LEFT JOIN todo b ON b.eid=d.eid AND (b.task=d.task OR f.owner='handoff:'||b.handoff)
+        WHERE d.kind='报告'
+        UNION ALL SELECT h.eid,h.created,'患者转交',h.question,b.id,NULL,b.state,h.id
+        FROM handoff h JOIN todo b ON b.handoff=h.id AND b.eid=h.eid
+        UNION ALL SELECT a.eid,a.created,a.kind,a.content,b.id,NULL,b.state,a.id
+        FROM todo_action a JOIN todo b ON b.id=a.todo AND b.eid=a.eid
+        UNION ALL SELECT id,ended,'结案',state,NULL,NULL,state,id FROM enrollment WHERE state!='在管')
+        SELECT x.*,v.title AS program,e.started,a.meta,a.visible_to_patient FROM events x JOIN enrollment e ON e.id=x.eid
+        LEFT JOIN todo_action a ON a.id=x.seq AND a.kind=x.kind AND a.todo=x.todo AND a.eid=x.eid
+        JOIN version v ON v.ref=e.program AND v.ver=e.ver WHERE e.member=?
+        ORDER BY x.at DESC,x.seq DESC""", mid)
+    for x in events:
+        meta = json.loads(x.pop('meta') or '{}')
+        if meta.get('contacted_at'):
+            x['registered'], x['at'] = x['at'], meta['contacted_at']
+        if meta.get('due') or meta.get('next_due'):
+            x['content'] = (meta.get('due') or meta['next_due']) + '　' + x['content']
+        x['kind'] = ACTION.get(x['kind'], x['kind'])
+    return sorted(events, key=lambda x: x['at'] or '', reverse=True)

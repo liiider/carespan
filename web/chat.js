@@ -24,16 +24,15 @@ function doctorMarkup(drawer) {
   return `<div class="doctor-conversation"><div class="messages" aria-live="polite"></div>
  <div class="doctor-composer"><div class="stream-label" role="status"></div>
  <div class="file-list"></div>
- <textarea id="${drawer ? 'drawer-input' : 'doctor-input'}" aria-label="与 AI 助手对话" rows="3" placeholder="${drawer ? '与 AI 助手对话（Enter 发送，Shift+Enter 换行）\n如：「记录：今日血压 148/92，头晕较前缓解」' : '输入问题，Enter 发送，Shift+Enter 换行'}"></textarea>
+ <textarea id="${drawer ? 'drawer-input' : 'doctor-input'}" aria-label="与 AI 助手对话" rows="3" placeholder="输入问题"></textarea>
  <div class="compose-actions"><div class="actions"><button class="attach-btn" title="上传文件（PDF / Word / Excel / 文本 / 图片）" aria-label="上传文件">${icon('paperclip', 20)}</button>
- <input type="file" hidden accept=".pdf,.doc,.docx,.xlsx,.xls,.jpg,.jpeg,.png,.csv,.txt"><small>${modelLabel()} · 仅用虚构资料</small></div>
+ <input type="file" hidden accept=".pdf,.doc,.docx,.xlsx,.xls,.jpg,.jpeg,.png,.csv,.txt"><small>${modelLabel()}</small></div>
  <button class="btn primary chat-send" id="${drawer ? 'drawer-send' : 'doctor-send'}">发送 ${icon('send', 15)}</button></div></div></div>`
 }
 function promptEmpty(a) {
   if (!a.doctor) return `<div class="chat-empty">暂时没有咨询记录</div>`
   const sample = a.eid ? '这个项目目前有哪些未完成的任务？' : '知识空间有哪些文献和量表？'
   return `<section class="assistant-empty"><div class="ai-emblem">${icon('assistant', 30)}</div><h2>${a.eid ? '患者 AI 助手' : '医生助手'}</h2>
- <p>${a.eid ? '可核对此次入组的资料、任务和阶段，或派发问卷。' : '可查询管理方案、文献指南与量表。'}</p>
  <div class="ai-prompts">${[sample, a.eid ? '核对最近一次问卷的题目和选择' : '有哪些管理方案？', a.eid ? '请派发一份单题体验问卷' : '知识空间有哪些患教文章？'].map((q) => button('quick-ai', q, 'prompt', `data-q="${esc(q)}"`)).join('')}</div></section>`
 }
 function toolCard(call) {
@@ -64,7 +63,8 @@ function msgHtml(a, m) {
     })
     .join('')
   const confirm =
-    context.channel === 'draft' && context.confirm && a.writable && !m.archived
+    a.doctor && a.eid && m.who === 'assistant' && context.channel === 'draft' &&
+    Number.isSafeInteger(context.confirm) && context.confirm > 0 && a.writable && !m.archived
       ? `<div class="draft-row">${button('confirm-survey', '确认派发', 'btn primary small', `data-id="${context.confirm}"`)}</div>`
       : ''
   const body = `<div class="message-text">${format(m.content)}</div>`
@@ -160,7 +160,7 @@ async function mount(node, { doctor = false, eid = null, cid = null, writable = 
         if (belongs(a)) {
           a.files.push(r)
           renderFiles(a)
-          status(a, '已保存到本机，未向模型传输原件。')
+          status(a, '附件已保存')
         }
       } finally {
         if (belongs(a)) enable(a, writable)
@@ -368,17 +368,15 @@ export async function openDrawer(eid, cid = null) {
   })
   if (active?.eid === e.id && matchMedia('(pointer:fine)').matches) active.input.focus()
 }
-export async function consult(e, current) {
-  const list = e ? await get('threads', { eid: e.id }) : []
-  if (!current()) return
-  $('#main').innerHTML = `<section id="consult-page">
+export async function consult(root, e, cid = null) {
+  root.innerHTML = `<section id="consult-page">
  <header class="consult-hero"><div class="flex"><h1>AI 咨询</h1>
  <p class="page-sub" id="ai-context">${e ? esc(e.title) + (e.stage_title ? ' · ' + esc(e.stage_title) : '') : '暂无在管项目'}</p></div>
  ${button('new-chat', icon('plus', 15) + '新咨询', 'btn', e ? '' : 'disabled')}</header>
- <p class="advice">提问和相关摘录会发送至${modelLabel()}，请只用虚构资料。AI 回答不能替代医生诊断。紧急情况请立即联系医生或拨打 120。</p>
+ <p class="advice">AI 回答仅供参考。紧急情况请拨打 120。</p>
  <div class="messages" id="ai-messages" aria-live="polite"></div>
  <div class="quick-list">${questions.map((q) => button('quick-ai', q, 'prompt', `data-q="${q}"`)).join('')}</div>
  <div class="patient-composer"><textarea id="ai-input" aria-label="咨询问题" placeholder="${e ? '输入您想咨询的问题…' : '暂无在管项目'}" rows="2"></textarea><button class="btn primary chat-send" id="ai-send">发送</button></div>
  <p class="stream-label" id="ai-status" role="status"></p></section>`
-  await mount($('#consult-page'), { eid: e?.id || null, cid: list[0]?.id || null, writable: !!e })
+  await mount($('#consult-page', root), { eid: e?.id || null, cid, writable: !!e })
 }

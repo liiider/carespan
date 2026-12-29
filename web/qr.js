@@ -94,5 +94,5 @@ export function qrSvg(text) {
       if (v) path += `M${x} ${y}h1v1h-1Z`
     }),
   )
-  return `<svg viewBox="-4 -4 41 41" role="img" aria-label="本机入组链接二维码" shape-rendering="crispEdges"><rect width="41" height="41" x="-4" y="-4" fill="#fff"/><path d="${path}"/></svg>`
+  return `<svg viewBox="-4 -4 41 41" role="img" aria-label="邀请二维码" shape-rendering="crispEdges"><rect width="41" height="41" x="-4" y="-4" fill="#fff"/><path d="${path}"/></svg>`
 }

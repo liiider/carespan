@@ -26,6 +26,14 @@ flowchart TD
 
 [app.py](../app.py) 根据登录凭证创建访问范围。[core.py](../core.py) 校验会话归属、家庭成员和入组状态。[chat.py](../chat.py) 的 `respond` 还会核对页面传入的入组编号是否与会话一致。同一成员参加两个项目时，两次入组各有自己的任务、阶段和对话。
 
+### 固定咨询入口
+
+`/api/consult/session` 校验绑定并仅列出对应患者的在管项目。每次提问由 `app.Handler.consult_api` 根据 Cookie 确定唯一成员，只允许访问对应入组。回执、公开回复、预约查询和已登记安排由 `records.patient_answer` 直接回答。需要推理时调用 `evidence.prepare`，推理完成后再复核设备与入组。患者模型不能调用医生工具，也不能写入待办。
+
+`inbox.public_progress` 只投影提交时间、患者可见状态、公开回复与待发起的安排。回复须同时满足 `kind='public_reply'` 和 `visible_to_patient=1`。不读取内部备注、未公开回复、联系记录或附件字节。患者在确认页提交给医生时，`followup.consultation` 只接收该次确认的问题、摘要和所选附件，不读取聊天历史。
+
+本轮历史在实例内存中按绑定、入组和本轮编号隔离。保留最近三轮，空闲 30 分钟后不再取用。切换项目、退出或重新进入时清空画面，患者提问不写入长期会话和正式病程。下文的持久化会话与工具卡适用于医生端和旧版回归。
+
 ## 医生可以让模型选哪些工具
 
 [lookup.py](../lookup.py) 的 `SOURCES` 定义六个可供选择的名字。[model.py](../model.py) 的 `selection_request` 声明空参数对象，`select_tools` 只接受当前列表内、参数为空对象的调用，并按首次出现顺序去重。

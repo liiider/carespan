@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#f2f2f7" />
+    <title>{{doctor_name}} · 随访</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/entry.css" />
+    <script type="module" src="/entry.js"></script>
+  </head>
+  <body data-doctor="{{doctor_name}}">
+    <main id="entry" aria-busy="true"></main>
+    <dialog id="handoff-dialog" aria-labelledby="handoff-title"></dialog>
+    <dialog id="more-dialog" aria-label="更多">
+      <button id="contact-doctor">联系医生</button>
+      <button id="unbind-device">解除本机绑定</button>
+      <form method="dialog"><button>取消</button></form>
+    </dialog>
+    <dialog id="unbind-dialog" aria-labelledby="unbind-title">
+      <h2 id="unbind-title">解除本机绑定？</h2>
+      <p class="muted mt8">再次咨询需联系医生重新绑定。</p>
+      <form method="dialog" class="dialog-footer">
+        <button class="btn" value="cancel">取消</button>
+        <button class="btn danger" value="unbind">解除绑定</button>
+      </form>
+    </dialog>
+  </body>
+</html>

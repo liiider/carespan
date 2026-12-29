@@ -26,12 +26,13 @@ import {
   later,
   pills,
 } from './ui.js'
+import { launch, manage } from './followup.js'
+import { timeline, projectTodos } from './inbox.js'
 import { openDrawer } from './chat.js'
-import { showDocument } from './patient.js'
+import { kinds, stopped, groupRecords, recordList, showDocument } from './records.js'
 let data,
   term = '',
   activePerson
-const kinds = { survey: '量表', scale: '量表', instruction: '嘱托', article: '患教' }
 const tr = (cells) => '<tr>' + cells.map((x) => `<td>${x}</td>`).join('') + '</tr>'
 const stageName = (e) => esc(e.stage_title || '未记录')
 const decisionText = (raw) =>
@@ -43,16 +44,19 @@ function peopleCards(records) {
     records
       .map(
         (m) =>
-          `<a class="pm-patient-card ${m.id === activePerson?.id ? 'active' : ''}" href="#people/${m.id}"><span class="profile-icon">${esc(m.name[0])}</span><span class="flex"><b>${esc(m.name)}</b><small>${esc(m.mrn)}</small></span>${m.active ? badge('在管 ' + m.active, 'good') : ''}</a>`,
+          `<a class="pm-patient-card ${m.id === activePerson?.id ? 'active' : ''}" href="#people/${m.id}"><span class="profile-icon">${esc(m.name[0])}</span><span class="flex"><b>${esc(m.name)}</b><small>${esc([m.code, m.mrn].filter(Boolean).join(' · '))}</small></span>${m.active ? badge('在管 ' + m.active, 'good') : ''}</a>`,
       )
       .join('') || empty('暂无匹配的患者')
   )
 }
 function profile(m) {
   return `<div class="profile"><div class="card">
- <div class="between"><div class="row"><span class="profile-icon big">${esc(m.name[0])}</span><div><h2>${esc(m.name)}</h2><p class="muted mt8">${esc(m.sex)} · 病历号 ${esc(m.mrn)}</p></div></div>
+ <div class="between"><div class="row"><span class="profile-icon big">${esc(m.name[0])}</span><div><h2>${esc(m.name)}</h2><p class="muted mt8">${esc([m.sex, m.code, m.mrn && '病历号 ' + m.mrn].filter(Boolean).join(' · '))}</p></div></div>
  <div class="row">${badge('入组 ' + m.enrollments.length)}</div></div>
- <div class="row mt8 muted"><span>出生日期　${esc(m.birth || '未填写')}</span><span>联系电话　${esc(m.phone || '未填写')}</span></div></div>
+ <div class="row mt8 muted">${m.birth ? '<span>出生日期　' + esc(m.birth) + '</span>' : ''}<span>联系电话　${esc(m.phone || '未填写')}</span></div>
+ <div class="between binding-tools"><div class="row">${icon('phone')}浏览器${badge(m.bound ? '已绑定' : m.awaiting_claim ? '待领取' : '未绑定', m.bound ? 'good' : '')}</div>
+ <div class="row">${button('invite-create', '发起换绑', 'btn', `data-member="${m.id}"`)}
+ ${m.bound || m.awaiting_claim ? button('binding-revoke', '解除绑定', 'btn danger', `data-member="${m.id}"`) : ''}</div></div></div>
  <div class="between space"><h2>入组记录</h2></div>
  ${
    m.enrollments
@@ -60,20 +64,29 @@ function profile(m) {
        (x) => `<a href="#case/${x.id}" class="card enrollment-card">
  <div class="between"><h3>${esc(x.title)}</h3>${badge(x.state, x.state === '在管' ? 'good' : '')}</div>
  <div class="between mt8"><p class="subtle">v${x.ver} · 当前阶段　${stageName(x)}</p>${icon('next')}</div>
- <div class="muted mt8">演示医生 · ${esc(x.started.slice(0, 16))} 入组</div></a>`,
+ <div class="muted mt8"><span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(x.started.slice(0, 16))} 入组</div></a>`,
      )
      .join('') || empty('暂无入组记录')
- }</div>`
+ }${timeline(m)}</div>`
 }
 export async function peopleView(id, ok, frame) {
-  const [list, m] = await Promise.all([get('people', { q: term }), id ? get('person', { id }) : null])
+  const [list, m, invites] = await Promise.all([get('people', { q: term }), id ? get('person', { id }) : null, get('invites')])
+  const waiting = invites.filter(x => x.state === 'submitted' && !x.expired).length
   if (!ok()) return
   activePerson = m
   frame(
     'people',
-    `<div class="patient-management ${m ? 'profile-selected' : ''}"><aside class="pm-picker"><div><h1>患者管理</h1>${searchBox('pm-search', '搜索姓名 / 病历号', term)}</div><nav id="pm-patient-list">${peopleCards(list)}</nav></aside>
- <section class="profile-content">${m ? `${detailHeader('people', '患者详情', '返回列表')}<div class="detail-body" id="pm-content">${profile(m)}</div>` : `<div class="pm-empty">${icon('people', 36)}<h2>请选择患者</h2><p>从左侧列表查看患者档案与入组记录</p></div>`}</section></div>`,
+    `<div class="patient-management ${m ? 'profile-selected' : ''}"><aside class="pm-picker"><div><div class="between pm-heading"><h1>患者管理</h1>${button('invite-create', icon('plus', 15) + '邀请建档', 'btn primary')}</div>
+ ${searchBox('pm-search', '姓名、编号或病历号', term)}
+ ${button('invite-list', icon('qr', 16) + '邀请记录' + (waiting ? badge(waiting + ' 待确认', 'warn') : '') + icon('next', 14), 'plain invite-log wide')}</div><nav id="pm-patient-list">${peopleCards(list)}</nav></aside>
+ <section class="profile-content">${m ? `${detailHeader('people', '患者详情', '返回列表')}<div class="detail-body" id="pm-content">${profile(m)}</div>` : `<div class="pm-empty">${icon('people', 36)}<h2>请选择患者</h2></div>`}</section></div>`,
   )
+  const project = $('#course-project')
+  if (project) project.onchange = () => {
+    const events = document.querySelectorAll('.course li')
+    for (const event of events) event.hidden = !!project.value && event.dataset.eid !== project.value
+    $('#no-events').hidden = [...events].some(event => !event.hidden)
+  }
   $('#pm-search').oninput = later(async (e) => {
     term = e.target.value
     const seq = ++querySeq,
@@ -88,6 +101,8 @@ const countBtn = (label, id, n) =>
   button('case-list', esc(label) + (n ? badge(n) : ''), 'btn', `data-kind="${id}"`)
 function detailBody() {
   const e = data.enrollment
+  const journey = data.journey
+  const records = groupRecords(data)
   const active = e.state === '在管'
   const recorded = new Map()
   for (const x of data.observations)
@@ -95,50 +110,45 @@ function detailBody() {
   const stage = data.stages.find((x) => x.position === e.stage)
   return `<div class="detail-inner patient-detail-body">
  <section class="card dm-patient-hero"><div class="between"><div><div class="row"><h2>${esc(e.title)}</h2>${badge(e.state, active ? 'good' : '')}${badge('v' + e.ver)}</div>
- <p class="muted mt8">${esc(e.name)} · ${esc(e.mrn)} · 演示医生 · ${esc(e.started.slice(0, 16))} 入组</p></div>
- <div class="row">${button('case-ai', icon('assistant', 17) + 'AI 助手', 'btn primary')}${active ? button('end-care', '移出 / 结束', 'btn danger') : ''}</div></div>
+ <p class="muted mt8">${esc([e.name, e.member_code, e.mrn].filter(Boolean).join(' · '))} · <span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(e.started.slice(0, 16))} 入组</p></div>
+ <div class="row">${button('case-ai', icon('assistant', 17) + 'AI 助手')}${active ? launch(e.id) : ''}${active ? button('end-care', '结束入组', 'btn danger') : ''}</div></div>
  <div class="case-progress"><span>当前阶段 <b>${stageName(e)}</b></span><span>已评估 <b>${recorded.size}/${data.metrics.length}</b></span></div>
- <div class="row case-actions">${countBtn('档案文档', 'documents', data.documents.length)}${countBtn('管理任务', 'tasks', data.tasks.length)}${countBtn('后台作业', 'jobs', data.jobs.length)}${countBtn('测评记录', 'assessments', data.assessments.length)}${button('case-refresh', icon('refresh', 16) + '刷新', 'btn')}</div></section>
+</section>
  <section class="plan-board"><div><h2>当前阶段计划</h2><p class="muted">基于方案 v${e.ver}</p></div>${stage ? badge('阶段 ' + stage.position + ' · ' + stageName(e), 'good') : badge('尚无阶段计划')}</section>
  <div class="case-grid">
+ ${projectTodos(data.todos)}
  <section class="card span-2">${head('决策与依据', data.decisions.length)}
- ${data.decisions.length ? `<p class="muted">虚构演示数据，仅用于查看随访流程。</p>${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}` : empty('尚无阶段计划')}</section>
- <section class="card span-2">${head('随访计划')}<p class="muted">${stage ? '当前阶段没有患者随访安排。' : '暂无随访安排。'}</p></section>
+ ${data.decisions.length ? `${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}` : empty('尚无阶段计划')}</section>
+ <section class="card span-2">${head('随访计划')}<p class="muted">${esc(journey?.plan || '暂无随访安排。')}</p></section>
  <section class="card span-2">${head('观测指标', data.metrics.length, active ? button('reextract', '重新抽取', 'btn small') : '')}
  <p class="muted">有记录 ${recorded.size} 项 · 未记录 ${data.metrics.length - recorded.size} 项</p>
  <div class="obs-grid">${data.metrics.map((m) => `<div><span>${esc(m.label)}</span><b>${esc(recorded.get(m.key)?.value ?? '—')} <small>${esc(recorded.get(m.key)?.unit ?? m.unit)}</small></b></div>`).join('') || empty('暂无指标配置')}</div></section>
- <section class="card">${head('近期任务', data.tasks.length, countBtn('查看全部', 'tasks'))}<div id="recent-tasks"></div></section>
- <section class="card">${head('最近档案', data.documents.length, countBtn('查看全部', 'documents'))}<p class="muted">最新在前</p>${docs(data.documents.slice(0, 5))}</section>
+ <section class="card">${head('近期任务', data.tasks.length, `<div class="row">${data.assessments.length ? countBtn('测评记录', 'assessments', data.assessments.length) : ''}${countBtn('查看全部', 'tasks')}</div>`)}<div id="recent-tasks"></div></section>
+ <section class="card">${head('最近档案', records.length, countBtn('查看全部', 'documents'))}<p class="muted">共 ${data.documents.length} 份来源</p>${recordList(records.slice(0, 5), true) || empty('暂无档案文档')}</section>
  <details class="card span-2"><summary>方案阶段 · 共 ${data.stages.length} 个</summary>
  <ol class="case-stages">${data.stages.map((x) => `<li class="${x.position === e.stage ? 'here' : ''}">${esc(x.title)}</li>`).join('')}</ol></details>
- <section class="card span-2">${head('患者旅程', e.stage ? 1 : 0)}
- ${e.snapshot ? `<p class="muted">v7 · 基于方案 v${e.ver} · 关键信息 4 · 已溯源 4</p><div class="journey-step"><b>${stageName(e)}</b><p class="muted">阶段由演示资料预设。</p></div>` : '<p class="muted">患者旅程为空</p>'}
- ${data.documents.length ? `<div class="journey-step"><b>原始文档</b>${docs(data.documents.slice(0, 4))}</div>` : ''}</section>
+ <section class="card span-2">${head('患者旅程', journey ? 1 : 0)}
+ ${journey ? `<p class="muted">${esc(journey.version || '版本未记录')} · 基于方案 v${e.ver} · 关键信息 ${journey.key_info} · 已溯源 ${journey.traced}</p>
+ <div class="journey-step"><b>${stageName(e)}</b><p class="muted">${e.snapshot ? '' : esc([journey.source, journey.note].filter(Boolean).join(' · '))}</p></div>` : '<p class="muted">患者旅程为空</p>'}</section>
+ <details class="card span-2 case-extra"><summary>更多详情</summary>
+ <div class="row mt8">${countBtn('后台作业', 'jobs', data.jobs.length)}</div></details>
  </div></div>`
 }
 
-function docs(items) {
-  return (
-    items
-      .map((x) =>
-        button(
-          'case-doc',
-          `<div class="between">${badge(x.kind)}<small>${esc(x.created.slice(0, 16))} ›</small></div><p>${esc(x.headline)}</p>`,
-          'case-item',
-          `data-id="${x.id}"`,
-        ),
-      )
-      .join('') || empty('暂无档案文档')
-  )
+const terminated = (t) => stopped(t, data.enrollment)
+const overdue = (t) => !t.submitted && !terminated(t) && t.due < data.today
+function taskState(t) {
+  if (t.submitted) return badge('已完成', 'good')
+  if (terminated(t)) return badge('已终止')
+  return overdue(t) ? badge('已逾期', 'bad') : badge('待完成', 'warn')
 }
-const overdue = (t) => !t.submitted && t.due < state.today
 function tasks(items) {
   return (
     items
       .map((t) =>
         button(
           'case-task',
-          `<div class="between">${badge(kinds[t.kind])}${badge(t.submitted ? '已完成' : overdue(t) ? '已逾期' : '待完成', t.submitted ? 'good' : overdue(t) ? 'bad' : 'warn')}</div><p>${esc(t.title)}</p><small>${esc(t.due)}${t.revision ? ' · v' + t.revision : ''}</small>`,
+          `<div class="between">${badge(kinds[t.kind])}${taskState(t)}</div><p>${esc(t.title)}</p><small>${esc(t.due)}${t.revision ? ' · v' + t.revision : ''}</small>`,
           'case-item',
           `data-id="${t.id}"`,
         ),
@@ -150,12 +160,13 @@ function recentTasks() {
   const count = data.tasks.filter(overdue).length
   const visible = data.tasks
     .filter(
-      (t) => taskFilter === '全部' || (taskFilter === '已逾期' ? overdue(t) : kinds[t.kind] === taskFilter),
+      (t) => taskFilter === '全部' || kinds[t.kind] === taskFilter ||
+        (taskFilter === '已逾期' && overdue(t)) || (taskFilter === '已终止' && terminated(t)),
     )
     .slice(0, 5)
   $('#recent-tasks').innerHTML =
     `<p class="muted">显示 ${visible.length} / ${data.tasks.length} 项 · ${count ? '逾期 ' + count + ' 项' : '暂无逾期'}</p>
- ${pills(['全部', '已逾期', '嘱托', '患教', '量表'], taskFilter, 'filter-task')}${tasks(visible)}`
+ ${pills(['全部', '已逾期', '已终止', '嘱托', '患教', '问卷', '量表', '报告'], taskFilter, 'filter-task')}${tasks(visible)}`
 }
 actions['filter-task'] = (b) => {
   taskFilter = b.dataset.key
@@ -163,23 +174,27 @@ actions['filter-task'] = (b) => {
 }
 actions['case-doc'] = (b) => showDocument(data.documents.find((d) => d.id === +b.dataset.id))
 actions['case-task'] = async (b) => {
+  const gen = state.generation
   const t = await get('task', { id: b.dataset.id })
+  if (gen !== state.generation || t.eid !== data.enrollment.id) return
   modal(
     t.title,
-    `<p class="subtle">${esc(t.due)} · ${kinds[t.kind]} · ${t.submitted ? '已完成' : '待完成'}${t.revision ? ' · v' + t.revision : ''}</p>
- ${t.payload.questions?.map((q, i) => `<section class="summary-card"><b>${i + 1}. ${esc(q.label)}</b><p>${q.options.map((o) => esc(o.label)).join(' / ')}</p>${t.response ? `<p>回答　${esc(t.response[i].answer)}</p>` : ''}</section>`).join('') || `<p class="prose space">${format(t.payload.body)}</p>`}`,
+    `<p class="subtle">${esc(t.due)} · ${kinds[t.kind]} · ${taskState(t)}${t.revision ? ' · v' + t.revision : ''}</p>
+ ${terminated(t) ? `<p class="muted mt8">${esc(t.terminated)} ${esc(t.termination_reason)}</p>` : ''}
+ ${t.payload.questions?.map((q, i) => `<section class="summary-card"><b>${i + 1}. ${esc(q.label)}</b><p>${q.options.map((o) => esc(o.label)).join(' / ')}</p>${t.response ? `<p>回答　${esc(t.response[i].answer)}</p>` : ''}</section>`).join('') || `<p class="prose space">${format(t.payload.body)}</p>`}
+ ${manage(t, !terminated(t) && data.enrollment.state === '在管')}`,
   )
 }
 actions['decision-basis'] = (b) => {
   const x = data.decisions[+b.dataset.i]
   modal(
     '决策与依据',
-    `<p class="muted">演示档案只记录了依据数量，未附引用明细。</p><p class="prose space">${decisionText(x.title)}</p><p class="prose space">${decisionText(x.reason)}</p><p class="muted space">${esc(x.basis)}</p>`,
+    `<p class="prose space">${decisionText(x.title)}</p><p class="prose space">${decisionText(x.reason)}</p><p class="muted space">${esc(x.basis)}</p>`,
   )
 }
 actions['end-care'] = () =>
   modal(
-    '移出 / 结束',
+    '结束入组',
     `<form id="end-form"><p class="subtle">停止本次入组的任务派发，保留历史记录。</p>
  <label class="field space"><span>入组状态</span><select name="state">${options(['已退出', '已完成'])}</select></label>${foot('确认')}</form>`,
     'small',
@@ -189,12 +204,12 @@ forms['end-form'] = async (f) => {
   await state.render()
 }
 actions['case-ai'] = () => openDrawer(data.enrollment.id)
-actions['case-refresh'] = () => state.render()
+
 actions.reextract = () => {
   const eid = data.enrollment.id
   confirmAction(
     '重新抽取观测指标',
-    '仅核对此次入组已经确认的本机随访文字。读取明确写出名称、数值和单位的字段，保留已有结果。',
+    '从本次入组的随访记录重新抽取指标？',
     async () => {
       const result = await post('reextract', { eid })
       await state.render()
@@ -209,11 +224,11 @@ actions['case-list'] = async (b) => {
   const next = await get('overview', { eid: id })
   if (data.enrollment.id !== id) return
   data = next
-  if (key === 'documents') modal('档案文档', docs(data.documents), 'large')
+  if (key === 'documents') modal('档案文档', recordList(groupRecords(data), true) || empty('暂无档案文档'), 'large')
   if (key === 'tasks')
     modal(
       '管理任务',
-      `<p class="muted">项目任务共 ${data.tasks.length} 项</p>${tasks(data.tasks)}${data.enrollment.state === '在管' ? `<div class="dialog-footer">${button('assign', '新建任务', 'btn primary')}</div>` : ''}`,
+      `<p class="muted">项目任务共 ${data.tasks.length} 项</p>${tasks(data.tasks)}${data.enrollment.state === '在管' ? `<div class="dialog-footer">${state.home.legacy_qa ? button('assign', '新建任务', 'btn primary') : launch(id)}</div>` : ''}`,
     )
   if (key === 'jobs')
     modal(
@@ -237,7 +252,7 @@ actions['case-list'] = async (b) => {
           (x) =>
             `<div class="card space"><b>${esc(x.title)} · v${x.revision}</b><h3 class="space">${x.score} · ${esc(x.band)}</h3><p class="danger">${esc(x.alerts.join('、'))}</p><p class="muted">${esc(x.created)}</p></div>`,
         )
-        .join('') || empty('暂无测评记录。分发计分量表后，患者提交的测评结果将在此显示。'),
+        .join('') || empty('暂无测评记录'),
     )
 }
 actions.assign = async () => {
@@ -255,7 +270,7 @@ actions.assign = async () => {
  ])}</select></label>
  ${field('任务日期', 'due', state.today, 'required', 'date')}</div>
  <div id="assign-fields" class="stack space"></div>
- <label class="check-line space"><input type="checkbox" required>确认只向当前本地成员派发</label>${foot('确认派发')}</form>`,
+ <label class="check-line space"><input type="checkbox" required>已核对患者、日期和任务内容</label>${foot('确认派发')}</form>`,
   )
   const form = $('#assign-form')
   function change() {
@@ -282,18 +297,19 @@ forms['assign-form'] = async (f) => {
       .filter(Boolean)
   const result = await post('dispatch', { ...d, confirmed: true, eid: data.enrollment.id })
   await state.render()
-  toast(result.duplicate ? '同一任务已存在，未重复派发' : '已派发')
+  toast(result.duplicate ? '同一任务已存在，未重复派发' : '任务已创建')
 }
 export async function caseView(eid, channel, ref, ok, frame) {
   const next = await get('overview', { eid })
   if (!ok()) return
   data = next
   taskFilter = '全部'
-  const back =
+  const fromWorkbench = channel === 'workbench'
+  const back = fromWorkbench ? 'workbench' :
     channel === 'programs' ? 'program/' + data.enrollment.program : 'people/' + data.enrollment.member
   frame(
-    channel === 'programs' ? 'programs' : 'people',
-    detailHeader(back, data.enrollment.name, channel === 'programs' ? '返回方案' : '返回患者') +
+    fromWorkbench ? 'workbench' : channel === 'programs' ? 'programs' : 'people',
+    detailHeader(back, data.enrollment.name, fromWorkbench ? '返回工作台' : channel === 'programs' ? '返回方案' : '返回患者') +
       `<div id="dm-content" class="detail-body">${detailBody()}</div>`,
   )
   recentTasks()

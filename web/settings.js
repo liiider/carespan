@@ -1,5 +1,5 @@
 import {
-  $, $$, forms, get, post, modal, close, dialog, esc, field, options, foot, badge, toast, services, updateModel,
+  $, $$, forms, get, post, modal, close, dialog, field, options, foot, badge, toast, services, updateModel, state, values,
 } from './ui.js'
 
 function select(title, name, items, value) {
@@ -27,35 +27,65 @@ function fields(provider, cfg) {
   const status = saved ? badge('已保存', 'good') : cfg.key_status === 'invalid' ? badge('需更新', 'warn') : ''
   return `<div class="stack">
     <div>${field('服务地址', 'endpoint', cfg.endpoint, official ? 'readonly' : 'required placeholder="http://服务器地址:端口/v1" spellcheck="false"', 'url')}
-    ${official ? '' : '<p class="muted mt8">支持 OpenAI 兼容接口，可填 Base URL 或完整的 /chat/completions 地址。</p>'}</div>
-    ${field('模型名称', 'model', cfg.model, 'required placeholder="填写服务端提供的模型 ID" spellcheck="false"')}
+    </div>
+    ${field('模型名称', 'model', cfg.model, 'required placeholder="模型 ID" spellcheck="false"')}
     <div>
       <label class="field"><span>API Key${official ? '' : '（可选）'} <span class="key-status">${status}</span></span>
       <input type="password" name="key" autocomplete="off" placeholder="${hint}" ${official && !saved ? 'required' : ''}></label>
       ${!official && saved ? '<label class="check-line mt8"><input type="checkbox" name="clear_key">移除已保存的密钥</label>' : ''}
-      <p class="muted mt8" id="key-note" hidden>地址已改变，请按需填写新密钥。原密钥不会发送到新地址。</p>
+      <p class="muted mt8" id="key-note" hidden>新地址需另填密钥。</p>
     </div>
-    ${parameters(provider, cfg)}
+    <details class="model-advanced"><summary>高级参数</summary>${parameters(provider, cfg)}</details>
   </div>`
 }
 
 export async function openSettings(button) {
-  const data = await get('model-settings')
+  const data = await get('model-settings').catch(() => ({ fixed: true, model: '模型配置不可用' }))
   if (!button.isConnected) return
-  if (data.fixed) {
-    modal('AI 设置', `<strong>${esc(data.model)}</strong><p class="muted mt8">此入口已锁定模型。请从常规演示入口打开设置。</p>`, 'small')
-    return
-  }
-  const tabs = Object.entries(services).map(([id, name]) =>
-    `<label><input type="radio" name="provider" value="${id}" ${data.provider === id ? 'checked' : ''}><span>${name}</span></label>`,
+  const doctor = state.home.doctor
+  const cloud = data.deployment_mode === 'cloud'
+  const available = Object.entries(services).filter(([id]) => cloud || id !== 'openai')
+  const selected = available.some(([id]) => id === data.provider) ? data.provider : 'local'
+  const tabs = available.map(([id, name]) =>
+    `<label><input type="radio" name="provider" value="${id}" ${selected === id ? 'checked' : ''}><span>${name}</span></label>`,
   )
-  modal('AI 设置', `<form id="model-settings" autocomplete="off">
-    <div class="model-tabs" role="radiogroup" aria-label="模型服务">${tabs.join('')}</div>
-    <div id="model-fields"></div>
-    <p class="muted space">保存后，所有工作库的医患问答都会发送到所选服务。请只使用可信地址和虚构资料。</p>
-    ${foot('保存并使用')}
-  </form>`)
+  const status = data.fixed ? data.model : data.enabled ? data.profiles[selected].model : '未启用'
+  modal('系统设置', `<div class="model-tabs" role="group" aria-label="设置分组">
+    <label><input type="radio" name="settings-tab" value="profile" checked><span>公开信息</span></label>
+    <label><input type="radio" name="settings-tab" value="model"><span>模型服务</span></label>
+  </div>
+  <form id="doctor-profile" autocomplete="off">
+    <div class="stack">
+      <div class="form-grid">
+        ${field('公开称谓', 'doctor_name', doctor.doctor_name, 'required maxlength="30"')}
+        ${field('科室', 'doctor_dept', doctor.doctor_dept, 'required maxlength="60"')}
+      </div>
+      ${field('备用联系方式', 'doctor_contact', doctor.doctor_contact, 'required maxlength="150"')}
+      ${field('服务时间', 'doctor_hours', doctor.doctor_hours, 'required maxlength="80"')}
+    </div>${foot()}
+  </form>
+  <section id="model-panel" hidden>
+    <div class="between model-summary"><b>${data.deployment_mode ? (cloud ? '云托管' : '私有部署') : '模型服务'}</b>
+      ${badge(status, data.enabled ? 'good' : '')}</div>
+    ${data.fixed ? '' : `<form id="model-settings" autocomplete="off">
+      <label class="check-line"><input type="checkbox" name="enabled" ${data.enabled ? 'checked' : ''}>启用模型</label>
+      <fieldset class="model-config">
+        <div class="model-tabs" role="radiogroup" aria-label="模型服务">${tabs.join('')}</div>
+        <div id="model-fields"></div>
+      </fieldset>${foot()}
+    </form>`}
+  </section>`)
+  for (const tab of $$('[name=settings-tab]', dialog)) tab.onchange = () => {
+    $('#doctor-profile').hidden = tab.value !== 'profile'
+    $('#model-panel').hidden = tab.value !== 'model'
+    $('.error', dialog).hidden = true
+  }
+  if (data.fixed) return
   const form = $('#model-settings')
+  const config = $('.model-config', form)
+  const toggle = form.elements.enabled
+  toggle.onchange = () => { config.hidden = config.disabled = !toggle.checked }
+  toggle.onchange()
   const panels = new Map()
   const container = $('#model-fields')
   function show(provider) {
@@ -83,10 +113,22 @@ export async function openSettings(button) {
     container.replaceChildren(panels.get(provider))
   }
   for (const radio of $$('[name=provider]', form)) radio.onchange = () => show(radio.value)
-  show(data.provider)
+  show(selected)
+}
+
+forms['doctor-profile'] = async form => {
+  state.home.doctor = await post('doctor-profile', values(form))
+  close()
+  for (const el of $$('[data-doctor-name]')) el.textContent = state.home.doctor.doctor_name
+  toast('公开信息已保存')
 }
 
 forms['model-settings'] = async (form) => {
+  if (!form.elements.enabled.checked) {
+    updateModel(await post('model-settings', { enabled: false }))
+    close()
+    return toast('模型已关闭')
+  }
   const f = form.elements
   const provider = f.provider.value
   const body = { provider, endpoint: f.endpoint.value, model: f.model.value, key: f.key.value.trim() }

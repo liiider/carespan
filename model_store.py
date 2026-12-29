@@ -1,17 +1,35 @@
 import stat
 import tempfile
+import threading
 from pathlib import Path
 
 from catalog import PRIVATE
 from core import Fault, require
 
 DEMO_FILE = PRIVATE / 'demo-model.json'
+lock = threading.RLock()
+
+
+def config_file(db_path=None):
+    if db_path is None:
+        return DEMO_FILE
+    db = Path(db_path).resolve()
+    directory = db.with_suffix('.config') if db.suffix == '.sqlite3' else db.with_name(db.name + '.config')
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+        require(stat.S_ISDIR(directory.lstat().st_mode), '模型配置目录无效', 503)
+        if directory.stat().st_mode & 0o777 != 0o700:
+            directory.chmod(0o700)
+    except OSError:
+        raise Fault('无法访问模型配置目录', 503)
+    return directory / 'demo-model.json'
 
 
 def contents(path):
     try:
-        mode = path.lstat().st_mode
-        require(stat.S_ISREG(mode) and not mode & 0o077,
+        info = path.lstat()
+        mode = info.st_mode
+        require(stat.S_ISREG(mode) and info.st_nlink == 1 and not mode & 0o077,
                 '模型配置和密钥须保存在仅当前用户可读写的普通文件中', 503)
         return path.read_bytes()
     except FileNotFoundError:
@@ -26,7 +44,7 @@ def save(files):
     if not changed:
         return
     try:
-        with tempfile.TemporaryDirectory(dir=DEMO_FILE.parent) as folder:
+        with tempfile.TemporaryDirectory(dir=changed[0].parent) as folder:
             for path in changed:
                 pending = Path(folder) / path.name
                 pending.write_bytes(files[path])
@@ -60,13 +78,13 @@ def normalize_key(value, status=400):
     return key
 
 
-def key_file(provider):
+def key_file(provider, db_path=None):
     require(provider in ('openai', 'local', 'custom'), '请选择模型服务')
-    return DEMO_FILE.with_name(provider + '.key')
+    return config_file(db_path).with_name(provider + '.key')
 
 
-def stored_key(provider, endpoint):
-    raw = contents(key_file(provider))
+def stored_key(provider, endpoint, db_path=None):
+    raw = contents(key_file(provider, db_path))
     if not raw:
         return None
     if provider != 'openai':
@@ -76,14 +94,14 @@ def stored_key(provider, endpoint):
     return normalize_key(raw.decode('ascii', errors='replace'), 503)
 
 
-def key_status(provider, endpoint):
+def key_status(provider, endpoint, db_path=None):
     try:
-        return 'saved' if stored_key(provider, endpoint) else 'missing'
+        return 'saved' if stored_key(provider, endpoint, db_path) else 'missing'
     except Fault:
         return 'invalid'
 
 
-def key_change(provider, endpoint, key, clear):
+def key_change(provider, endpoint, key, clear, db_path=None):
     require(type(clear) is bool and not (clear and (key or provider == 'openai')), '请检查密钥设置')
     if key == '' and not clear:
         return {}
@@ -92,4 +110,4 @@ def key_change(provider, endpoint, key, clear):
         raw = normalize_key(key).encode('ascii') + b'\n'
         if provider != 'openai':
             raw = endpoint.encode('utf-8') + b'\n' + raw
-    return {key_file(provider): raw}
+    return {key_file(provider, db_path): raw}

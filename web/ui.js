@@ -1,12 +1,9 @@
+import { esc, cancel } from './common.js'
+export { esc, escape, cancel, submit, foot, fileData, format } from './common.js'
 import { icon } from './icons.js'
 export { icon }
 export const $ = (s, root = document) => root.querySelector(s)
 export const $$ = (s, root = document) => Array.from(root.querySelectorAll(s))
-export const escape = (v) =>
-  String(v ?? '').replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  )
 export const state = {
   role: location.pathname.startsWith('/patient') ? 'patient' : 'doctor',
   home: null,
@@ -24,7 +21,6 @@ export const route = () =>
     .replace(/^#\/?/, '')
     .split('/')
     .map((v) => decodeURIComponent(v))
-export const esc = escape
 export const fmtDate = (s, week = false) => {
   if (!s) return '—'
   const date = new Date(s.slice(0, 10) + 'T12:00:00')
@@ -61,6 +57,7 @@ export async function api(address, data) {
 }
 export const services = { openai: 'OpenAI 官方', local: '内网服务器', custom: '自定义' }
 function serviceName(ai) {
+  if (ai.provider === 'disabled') return ai.model
   return ai.provider === 'local' ? services.local : services[ai.provider] + '服务'
 }
 export function modelLabel() {
@@ -107,15 +104,6 @@ export function modal(title, body, size = '') {
   dialog.showModal()
   dialog.scrollTop = 0
 }
-export function cancel(label = '取消') {
-  return `<button type="button" data-act="close" class="btn">${label}</button>`
-}
-export function submit(label = '保存') {
-  return `<button type="submit" class="btn primary">${label}</button>`
-}
-export function foot(label = '保存') {
-  return `<footer class="dialog-footer">${cancel()}${submit(label)}</footer>`
-}
 export function confirmAction(title, description, callback, label = '确认') {
   modal(
     title,
@@ -137,7 +125,7 @@ export function toast(text) {
 }
 export function fail(err) {
   const message =
-    err.message === 'Failed to fetch' ? '无法连接本机服务，请检查服务是否启动。' : err.message || '操作失败'
+    err.message === 'Failed to fetch' ? '连接失败，请重试' : err.message || '操作失败'
   const el = dialog.open ? $('.error', dialog) : $('.form-error')
   if (el) {
     el.textContent = message
@@ -184,23 +172,6 @@ export function searchBox(id, placeholder, query = '') {
 }
 export function table(headers, body, cls = '') {
   return `<div class="table-wrap"><table class="${cls}"><thead><tr>${headers.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`
-}
-export async function fileData(file) {
-  if (!file?.size) throw new Error('请选择非空文件')
-  if (file.size > 20 * 1024 * 1024) throw new Error('请选择 20 MB 以内的文件')
-  const data = await new Promise((ok, bad) => {
-    const r = new FileReader()
-    r.onload = () => ok(r.result.split(',')[1])
-    r.onerror = () => bad(new Error('读取失败'))
-    r.readAsDataURL(file)
-  })
-  return { name: file.name, data }
-}
-export function format(body) {
-  return esc(body)
-    .replace(/\*\*([^\n*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/^#{1,5} (.+)$/gm, '<strong class="md-title">$1</strong>')
-    .replace(/^[*-] /gm, '• ')
 }
 export const later =
   (fn) =>

@@ -81,7 +81,7 @@ class Service(unittest.TestCase):
         cls.folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.folder.cleanup)
         cls.path = workspace.initialize(Path(cls.folder.name) / 'qa-http.sqlite3', 'joined')
-        cls.server = app.make_server(cls.path, 0)
+        cls.server = app.make_server(cls.path, 0, legacy_qa=True)
         cls.addClassCleanup(cls.server.server_close)
         cls.loop = threading.Thread(target=cls.server.serve_forever, kwargs={'poll_interval': 0.03}, daemon=True)
         cls.loop.start()
@@ -113,9 +113,10 @@ class Service(unittest.TestCase):
         return headers['Set-Cookie'].split(';')[0]
 
     def test_local_only_and_isolated_roles(self):
-        self.assertTrue(app.same_server(self.path, self.port))
-        self.assertFalse(app.same_server(self.path, self.port, {'provider': 'local', 'model': 'different'}))
-        self.assertFalse(app.same_server(Path('other.sqlite3'), self.port))
+        self.assertTrue(app.same_server(self.path, self.port, legacy_qa=True))
+        self.assertFalse(app.same_server(self.path, self.port))
+        self.assertFalse(app.same_server(self.path, self.port, {'provider': 'local', 'model': 'different'}, True))
+        self.assertFalse(app.same_server(Path('other.sqlite3'), self.port, legacy_qa=True))
         self.assertEqual(self.call('/doctor')[0], 200)
         self.assertEqual(self.call('/patient')[0], 200)
         self.assertEqual(self.call('/api/doctor/home')[0], 401)
@@ -125,21 +126,56 @@ class Service(unittest.TestCase):
         self.assertEqual(self.call('/api/patient/home', cookie=doc)[0], 401)
         self.assertEqual(self.call('/api/doctor/home', cookie=patient)[0], 401)
         self.assertEqual(self.call('/api/patient/library', cookie=patient)[0], 403)
+        self.assertEqual(self.call('/api/patient/workbench', cookie=patient)[0], 403)
         self.assertEqual(self.call('/api/doctor/home', cookie=doc)[2]['role'], 'doctor')
         self.assertEqual(self.call('/api/patient/home', cookie=patient)[2]['role'], 'patient')
         self.assertEqual(self.call('/api/doctor/logout', {}, doc)[0], 200)
         self.assertEqual(self.call('/api/doctor/home', cookie=doc)[0], 401)
         self.assertEqual(self.call('/api/patient/home', cookie=patient)[0], 200)
 
+    def test_default_entry_ignores_legacy_cookie_and_link(self):
+        # 同一份虚构库在普通模式下，即便拿到真实有效的旧会话也不能再读取。
+        old_cookie = self.login('patient')
+        with app.make_server(self.path, 0) as server:
+            thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.03})
+            thread.start()
+            try:
+                self.port = server.server_port
+                cookie = old_cookie.replace(f'_{self.server.server_port}_', f'_{self.port}_')
+                for route in ('/patient', '/patient/?join=P05', '/patient?legacy_qa=1'):
+                    status, _, page = self.call(route, cookie=cookie)
+                    self.assertEqual(status, 200)
+                    self.assertNotIn(b'main.js', page)
+                    self.assertNotIn(b'<form', page)
+                for name, body in [('home', None), ('overview?eid=1', None), ('attachment?id=1', None),
+                                   ('login', {}), ('code', {}), ('join', {}), ('submit', {}), ('chat', {})]:
+                    self.assertEqual(self.call('/api/patient/' + name, body, cookie)[0], 404, name)
+                self.assertEqual(self.call('/api/doctor/workbench', cookie=cookie)[0], 401)
+                doc = self.login('doctor')
+                self.assertFalse(self.call('/api/doctor/home', cookie=doc)[2]['legacy_qa'])
+                self.assertEqual(self.call('/api/doctor/workbench', cookie=doc)[0], 200)
+            finally:
+                server.shutdown()
+                thread.join(3)
+
+    def test_legacy_requires_a_qa_workspace(self):
+        with self.assertRaises(Fault):
+            app.make_server(self.path.with_name('main.sqlite3'), 0, legacy_qa=True)
+        with patch.object(app.webbrowser, 'open_new_tab') as launch, patch('builtins.print'):
+            app.show_links(8980, True)
+            launch.assert_called_once_with('http://127.0.0.1:8980/doctor')
+
     def test_model_settings_are_doctor_only_and_apply_without_restart(self):
         doc, patient = self.login('doctor'), self.login('patient')
         path = '/api/doctor/model-settings'
-        folder = Path(self.folder.name)
-        setting = folder / 'demo-model.json'
+        setting = store.config_file(self.path)
+        folder = setting.parent
         local = folder / 'local-model.json'
         local.write_text(j({'endpoint': 'http://127.0.0.1:9090/v1/chat/completions', 'model': 'old-qwen'}))
+        local.chmod(0o600)
         cfg = {'provider': 'openai', 'model': 'test', 'key': 'first-test-key'}
-        with patch.object(store, 'DEMO_FILE', setting), patch.object(model, 'MODEL_FILE', local):
+        with patch.object(self.server, 'deployment_mode', 'cloud'), patch.object(store, 'DEMO_FILE', setting), \
+                patch.object(model, 'MODEL_FILE', local):
             for data in (None, cfg):
                 self.assertEqual(self.call(path, data)[0], 401)
                 self.assertEqual(self.call('/api/patient/model-settings', data, patient)[0], 403)

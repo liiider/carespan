@@ -57,7 +57,7 @@ const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8903)
             const root = document.documentElement
             if (root.scrollWidth > innerWidth + 1) cut.push('root+' + (root.scrollWidth - innerWidth))
             for (const el of document.querySelectorAll(
-              '.login-card,.work,#pane,.detail-body,.dm-grid,.library-tabs,.gateway,.member-tile,.patient-main,.tab-bar,.patient-drawer,.doctor-conversation,.chat-shell,.consult-hero,#consult-page,.task-tile,dialog[open],.profile-content,.patient-composer,.doctor-composer,.patient-head',
+              '.login-card,.work,.follow-list,.follow-row,.todo-row,.follow-counter,.follow-tools,.dm-patient-hero,.case-section-head,#pane,.detail-body,.dm-grid,.library-tabs,.gateway,.member-tile,.patient-main,.tab-bar,.patient-drawer,.doctor-conversation,.chat-shell,.consult-hero,#consult-page,.task-tile,dialog[open],.profile-content,.patient-composer,.doctor-composer,.patient-head,.stats-row,.stats-table,.record-group,.care-ended',
             )) {
               if (el.offsetWidth > 0 && el.scrollWidth > el.clientWidth + 2)
                 cut.push((el.id || el.className || el.tagName) + '+' + (el.scrollWidth - el.clientWidth))
@@ -91,6 +91,8 @@ const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8903)
             }
             return { cut, bounds }
           })
+          if (width === 320 && doctor && name === 'd-main' && await p.locator('.compact-top .muted').innerText() !== '本机回归')
+            errors.push('回归角标不一致')
           checks.push({ name, width, height, ...res })
           if (res.cut.length && [320, 768].includes(width))
             await p.screenshot({ path: path.join(out, name + '-' + width + '.png'), animations: 'disabled' })
@@ -103,9 +105,18 @@ const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8903)
         await p.locator('#doctor-login').waitFor()
         await snap('d-login')
         await p.getByRole('button', { name: '登录' }).click()
+        await p.locator('[data-filter=pending]').waitFor()
+        await snap('d-workbench')
+        await p.locator('[data-filter=submitted]').click()
+        await snap('d-submitted')
+        await p.locator('a[href="#programs"]').click()
         await p.locator('.dm-program-card').first().waitFor()
         await snap('d-main')
         await p.locator('.dm-program-card').nth(4).click()
+        await p.locator('[data-act=stats]').click()
+        await p.locator('dialog .stats-row').waitFor()
+        await snap('d-stats')
+        await p.locator('dialog .close').click()
         await p.locator('[data-act=metrics]').click()
         await p.locator('dialog .metric-table').waitFor()
         await snap('d-metrics')
@@ -125,6 +136,10 @@ const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8903)
         await p.locator('.enrollment-card').first().click()
         await p.locator('[data-act=case-ai]').waitFor()
         await snap('d-case')
+        if (await p.locator('.record-group summary').count()) {
+          await p.locator('.record-group summary').first().click()
+          await snap('d-sources')
+        }
         await p.locator('[data-act=case-ai]').click()
         await snap('d-helper')
         await p.locator('[data-act=drawer-close]').first().click()
@@ -144,6 +159,10 @@ const origin = 'http://127.0.0.1:' + Number(process.env.TEST_PORT || 8903)
         await snap('p-task')
         await p.locator('#tab-record').click()
         await snap('p-record')
+        if (await p.locator('.record-group summary').count()) {
+          await p.locator('.record-group summary').first().click()
+          await snap('p-sources')
+        }
         await p.locator('#tab-consult').click()
         await snap('p-ai')
         await p.locator('#tab-tasks').click()

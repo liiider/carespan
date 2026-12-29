@@ -8,7 +8,7 @@ import evidence
 import model
 import workspace
 from catalog import CATALOG, PRIVATE, j, read, scalar
-from care import dispatch
+from care import dispatch, overview, submission
 from core import Fault
 
 
@@ -183,8 +183,18 @@ class ExtendedContext(ContextCase):
         self.assertEqual((facts['旅程版本'], facts['方案版本'], facts['推荐条数']), ('v7', 'v1', 3))
         self.assertNotIn('需要更大字体', j(facts))
         self.assertNotIn('最近填答记录', facts)
+        before = overview(self.doc, {'eid': 1})
+        task = dispatch(self.doc, dict(eid=1, kind='survey', title='睡眠反馈', question='睡得好吗？',
+                                       options=['好', '一般'], confirmed=True))
+        submission(self.patient, dict(id=task['id'], answers={'q1': 0}))
+        after = overview(self.doc, {'eid': 1})
+        self.assertEqual(after['journey'], before['journey'])
+        self.assertEqual(after['enrollment']['stage'], before['enrollment']['stage'])
+        self.assertEqual(self.turn(self.doc, self.q['D1'])[0]['旅程版本'], 'v7')
         self.c.execute("DELETE FROM job WHERE kind='旅程更新'")
-        self.assertNotEqual(self.turn(self.doc, self.q['D1'])[0].get('旅程版本'), 'v7')
+        self.assertEqual(self.turn(self.doc, self.q['D1'])[0].get('旅程版本'), 'v7')
+        self.c.execute('DELETE FROM journey_state WHERE eid=1')
+        self.assertEqual(self.turn(self.doc, self.q['D1'])[0]['旅程版本'], '未查到')
 
     def test_source_selection_by_role_and_revision(self):
         self.assertEqual(self.turn(self.patient, self.q['P4'])[1], j('未提供'))

@@ -7,10 +7,14 @@ import os
 import re
 import shutil
 import sqlite3
+import threading
+import time
 import traceback
 import webbrowser
+from collections import OrderedDict, deque
 from contextlib import closing
 from functools import partial
+from html import escape
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,11 +22,16 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import care
 import chat
+import evidence
+import followup
+import inbox
+import records
 import library
 import model
+import model_store
 import programs
 from catalog import HERE, connect, j
-from core import Fault, Scope, auth, day, integer, owner_for, require
+from core import Fault, Scope, auth, day, integer, owner_for, require, stamp, text
 from workspace import initialize, working_path
 
 WEB = HERE / 'web'
@@ -32,6 +41,7 @@ LIMIT = 29 * 1024 * 1024
 def home(s, _):
     data = {'role': 'doctor' if s.doctor else 'patient', 'today': day(), 'programs': programs.programs(s)}
     if s.doctor:
+        data['doctor'] = care.profile(s.db)
         data['threads'] = chat.list_threads(s, {})
     else:
         data.update(people=care.people(s, {}), enrollments=care.memberships(s), notices=care.notifications(s))
@@ -40,12 +50,16 @@ def home(s, _):
 
 READ = {
     'home': home,
+    'invites': care.invites,
+    'workbench': care.workbench,
     'program': programs.get_program,
     'statistics': programs.statistics,
     'people': care.people,
     'person': care.person,
     'overview': care.overview,
-    'task': lambda s, d: care.task_view(s.task(d.get('id'), False), s.doctor),
+    'task': care.task_detail,
+    'recipients': followup.recipients,
+    'todo': inbox.detail,
     'threads': chat.list_threads,
     'thread': chat.thread,
     'library': library.listing,
@@ -54,12 +68,23 @@ READ = {
 
 
 WRITE = {
+    'doctor-profile': care.save_profile,
+    'invite-create': care.invite_create,
+    'invite-review': care.invite_review,
+    'invite-revoke': care.invite_revoke,
+    'binding-revoke': care.binding_revoke,
     'member-add': care.add_member,
     'member-remove': care.remove_member,
     'join': care.join,
     'end': care.end_care,
     'read-notices': lambda s, d: care.notifications(s, True),
     'dispatch': care.dispatch,
+    'followup-create': followup.create,
+    'followup-supplement': partial(followup.create, supplement=True),
+    'link-reissue': followup.reissue,
+    'link-mark': followup.change_link,
+    'link-revoke': partial(followup.change_link, revoke=True),
+    'todo-act': inbox.act,
     'reextract': care.reextract,
     'submit': care.submission,
     'upload': care.attach,
@@ -93,7 +118,8 @@ class Handler(BaseHTTPRequestHandler):
         if size is not None:
             self.send_header('Content-Length', str(size))
         if cookie:
-            self.send_header('Set-Cookie', cookie)
+            for value in cookie if isinstance(cookie, list) else [cookie]:
+                self.send_header('Set-Cookie', value)
         if filename:
             self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + quote(filename))
         self.end_headers()
@@ -126,11 +152,11 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             self.gone = True
 
-    def request_data(self, url):
+    def request_data(self, url, limit=LIMIT):
         if self.command == 'GET':
             return {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
         require(self.headers.get_content_type() == 'application/json', '请求格式须为 JSON', 415)
-        size = integer(self.headers.get('Content-Length'), 1, LIMIT, '请求长度')
+        size = integer(self.headers.get('Content-Length'), 1, limit, '请求长度')
         try:
             d = json.loads(self.rfile.read(size))
         except (UnicodeError, ValueError):
@@ -138,12 +164,108 @@ class Handler(BaseHTTPRequestHandler):
         require(isinstance(d, dict), '需要对象参数')
         return d
 
+    def patient_page(self, template):
+        with closing(connect(self.server.db_path)) as c:
+            doctor = care.profile(c)
+        html = (WEB / template).read_text(encoding='utf-8')
+        content = html.replace('{{doctor_name}}', escape(doctor['doctor_name'])).encode()
+        self.headers_out(200, len(content), 'text/html; charset=utf-8')
+        self.wfile.write(content)
+
+    def cookie(self, name):
+        item = SimpleCookie(self.headers.get('Cookie', '')).get(name)
+        return item.value if item else ''
+
+    def binding_cookie(self, token, lifetime):
+        age = '' if lifetime is None else f'; Max-Age={lifetime}'
+        return f'device_binding_{self.server.server_port}={token}; HttpOnly; SameSite=Lax; Path=/{age}'
+
+    def public_api(self, name, url):
+        post = self.command == 'POST'
+        if (name, post) in (('task', False), ('task-upload', True), ('task-submit', True)):
+            data = self.request_data(url, LIMIT if name == 'task-upload' else 65536)
+            with closing(connect(self.server.db_path)) as c, c:
+                c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
+                result = followup.public_task(c, name, data, self.cookie(f'device_binding_{self.server.server_port}'))
+            return self.send_json(result)
+        require((name, post) in (('invite', False), ('invite-submit', True), ('invite-claim', True)),
+                '地址无效', 404)
+        data = self.request_data(url, 8192)
+        token = care.invite_token(data)
+        key = f'invite_{self.server.server_port}_{care.digest(token)[:16]}'
+        attrs = '; HttpOnly; SameSite=Lax; Path=/api/public/'
+        cookie = None
+        with closing(connect(self.server.db_path)) as c, c:
+            c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
+            item = care.public_invite(c, token, self.cookie(key))
+            if not post:
+                result = care.public_status(c, item)
+            elif name == 'invite-submit':
+                result, receipt = care.invite_submit(c, item, data)
+                cookie = key + '=' + receipt + attrs + '; Max-Age=86400'
+            else:
+                device, lifetime = care.invite_claim(c, item)
+                cookie = [self.binding_cookie(device, lifetime), key + '=' + attrs + '; Max-Age=0']
+                result = {'state': 'approved', 'consult': '/consult'}
+        self.send_json(result, cookie=cookie)
+
+    def consult_api(self, name, url):
+        post = self.command == 'POST'
+        token = self.cookie(f'device_binding_{self.server.server_port}')
+        require(token, care.UNBOUND, 401)
+        data = self.request_data(url, LIMIT if name == 'upload' else 65536)
+        cookie = None
+        with closing(connect(self.server.db_path)) as c:
+            with c:
+                c.execute('BEGIN IMMEDIATE')
+                device = care.binding(c, token)
+                require((name, post) in (('session', False), ('unbind', True), ('chat', True), ('exit', True),
+                                        ('upload', True), ('handoff', True)),
+                        '地址无效', 404)
+                bid = device['id']
+                c.execute('UPDATE device_binding SET last_seen=? WHERE id=?', (stamp(), bid))
+                if name == 'session':
+                    result = care.consult_session(c, device, data.get('eid'))
+                elif name == 'unbind':
+                    c.execute('UPDATE device_binding SET revoked=? WHERE id=?', (stamp(), bid))
+                    cookie = self.binding_cookie('', 0)
+                    result = {'ok': True}
+                else:
+                    eid = integer(data.get('eid'))
+                    scope = Scope(c, None, bound_member=device['member'])
+                    scope.enrollment(eid)
+                    default = None if name in ('upload', 'handoff') else 'current'
+                    key = (bid, eid, text(data.get('round', default), '会话', 64))
+                    history = self.server.round_history(key, clear=name == 'exit')
+                    if name == 'chat':
+                        question = text(data.get('content'), '问题', 4000)
+                        direct = records.patient_answer(scope, eid, question)
+                        if direct:
+                            result = {'answer': direct}
+                        else:
+                            messages, _ = evidence.prepare(scope, eid, question, history)
+                    else:
+                        result = followup.consultation(c, key, device['member'], name, data)
+            if name == 'chat' and not direct:
+                # 推理不占用数据库写锁。回答返回前再次检查换绑、撤销和结案。
+                try:
+                    answer, _ = model.complete(messages, lambda _: None, cfg=self.server.provider)
+                except Fault:
+                    raise Fault('AI 暂不可用，请联系医生', 503)
+                with c:
+                    c.execute('BEGIN')
+                    care.binding(c, token)
+                    scope.enrollment(eid)
+                    answer = re.sub('。{2,}', '。', answer)
+                    self.server.remember_round(key, history, question, answer)
+                    result = {'answer': answer}
+        self.send_json(result, cookie=cookie)
+
     def api(self, role, name, url):
         data = self.request_data(url)
         post = self.command == 'POST'
         cookie_name = f'demo_{self.server.server_port}_{role}'
-        cookie = SimpleCookie(self.headers.get('Cookie', '')).get(cookie_name)
-        token = cookie.value if cookie else ''
+        token = self.cookie(cookie_name)
         path = f'Path=/api/{role}/; HttpOnly; SameSite=Strict'
         with closing(connect(self.server.db_path)) as c:
             if name in ('code', 'login'):
@@ -161,11 +283,13 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'model-settings':
                 s.medical()
                 if self.server.fixed_provider is not None:
-                    require(not post, '此服务启动时已锁定模型，请使用常规演示入口修改设置', 409)
-                    return self.send_json({'fixed': True, **public_model(self.server.provider)})
+                    require(not post, '模型配置已锁定', 409)
+                    return self.send_json({'fixed': True, 'deployment_mode': self.server.deployment_mode, **public_model(self.server.provider)})
                 if post:
-                    return self.send_json(public_model(model.save_settings(data)))
-                return self.send_json(model.settings())
+                    return self.send_json(public_model(model.save_settings(data, self.server.db_path, self.server.deployment_mode)))
+                config = model.settings(self.server.db_path, self.server.deployment_mode)
+                config['enabled'] = self.server.provider['provider'] != 'disabled'
+                return self.send_json(config)
             if name == 'logout':
                 require(post, '请使用退出按钮', 405)
                 with c:
@@ -179,6 +303,12 @@ class Handler(BaseHTTPRequestHandler):
             if name in ('original', 'attachment'):
                 require(not post, '下载请求无效', 405)
                 filename, source = library.get_original(s, data) if name == 'original' else care.download(s, data.get('id'))
+                if name == 'attachment' and data.get('preview') == '1':
+                    s.medical()
+                    kind = mimetypes.guess_type(filename)[0]
+                    require(kind in ('image/jpeg', 'image/png', 'application/pdf'), '此格式不支持预览')
+                    self.headers_out(200, len(source), kind)
+                    return self.wfile.write(source)
                 return self.send_file(source, filename)
             methods = WRITE if post else READ
             require(name in methods, '没有这个操作', 404)
@@ -187,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = methods[name](s, data)
             if name == 'home':
                 result['ai'] = public_model(self.server.provider)
+                if s.doctor:
+                    result['legacy_qa'] = self.server.legacy_qa
             self.send_json(result)
 
     def process(self):
@@ -199,12 +331,24 @@ class Handler(BaseHTTPRequestHandler):
                 require(self.headers.get('Origin', 'http://' + host) == 'http://' + host and
                         self.headers.get('Sec-Fetch-Site') != 'cross-site', '仅支持同源提交', 403)
             url = urlsplit(self.path)
+            entry = re.fullmatch(r'/api/(public|consult)/([a-z-]+)', url.path)
+            if entry:
+                self.server.limit_requests(self.client_address[0])
+                if entry[1] == 'public':
+                    return self.public_api(entry[2], url)
+                return self.consult_api(entry[2], url)
             match = re.fullmatch(r'/api/(doctor|patient)/([a-z-]+)', url.path)
             if match:
+                if match[1] == 'patient' and not self.server.legacy_qa:
+                    raise Fault('此入口已停用，请联系医生。', 404)
                 return self.api(*match.groups(), url)
             require(self.command == 'GET', '地址无效', 404)
+            if url.path == '/consult' or url.path.startswith(('/invite/', '/t/')):
+                return self.patient_page('entry.html')
             if url.path == '/local-status':
-                return self.send_json(identity(self.server.db_path, self.server.provider))
+                return self.send_json(identity(self.server.db_path, self.server.provider, self.server.legacy_qa, self.server.deployment_mode))
+            if url.path in ('/patient', '/patient/') and not self.server.legacy_qa:
+                return self.patient_page('patient-entry.html')
             if url.path in ('/', '/doctor', '/patient', '/doctor/', '/patient/'):
                 return self.send_file(WEB / 'index.html')
             path = WEB / url.path[1:]
@@ -218,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
             self.error_out('该操作与已有记录冲突，请刷新后重试', 409)
         except Exception:
             traceback.print_exc()
-            self.error_out('本机服务处理失败，请重试', 500)
+            self.error_out('操作失败，请重试', 500)
 
     def error_out(self, reason, status):
         if self.streaming:
@@ -233,12 +377,62 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     @property
     def provider(self):
-        return self.fixed_provider or model.demo_configuration()
+        try:
+            if self.fixed_provider is not None:
+                cfg = dict(self.fixed_provider, deployment_mode=self.deployment_mode, db_path=self.db_path)
+                if 'endpoint' in cfg:
+                    model.check_target(cfg.get('provider'), cfg['endpoint'], self.deployment_mode, 503)
+                return cfg
+            return model.demo_configuration(db_path=self.db_path, deployment_mode=self.deployment_mode)
+        except Fault:
+            return model.disabled(self.deployment_mode, '模型配置不可用')
+
+    def round_history(self, key, clear=False):
+        with self.guard:
+            now = time.monotonic()
+            while self.rounds and next(iter(self.rounds.values()))[0] < now - 1800:
+                self.rounds.popitem(last=False)
+            if clear:
+                self.rounds.pop(key, None)
+                return []
+            return self.rounds.get(key, (None, []))[1]
+
+    def remember_round(self, key, history, question, answer):
+        messages = history[-4:] + [{'who': 'user', 'content': question}, {'who': 'assistant', 'content': answer[:900]}]
+        with self.guard:
+            self.rounds[key] = (time.monotonic(), messages)
+            self.rounds.move_to_end(key)
+            if len(self.rounds) > 128:
+                self.rounds.popitem(last=False)
+
+    def limit_requests(self, ip):
+        with self.guard:
+            now = time.monotonic()
+            window = self.attempts.setdefault(ip, deque())
+            while window and window[0] <= now - 60:
+                window.popleft()
+            require(len(window) < 120, '请求过于频繁，请稍后重试', 429)
+            window.append(now)
 
 
-def make_server(path, port, provider=None):
+def check_mode(path, legacy_qa):
+    if legacy_qa:
+        path = Path(path)
+        require(path.stem.startswith('qa-') and not path.is_symlink()
+                and (not path.exists() or path.stat().st_nlink == 1),
+                '旧版回归须使用独立的 qa- 工作库')
+
+
+def make_server(path, port, provider=None, *, legacy_qa=False, deployment_mode='private'):
+    check_mode(path, legacy_qa)
+    require(deployment_mode in ('private', 'cloud'), '部署模式无效')
     server = Server(('127.0.0.1', port), Handler)
-    server.db_path = path
+    server.legacy_qa = legacy_qa
+    server.db_path = Path(path).resolve()
+    server.deployment_mode = deployment_mode
+    server.guard = threading.Lock()
+    server.rounds = OrderedDict()
+    server.attempts = {}
     server.fixed_provider = provider
     return server
 
@@ -247,23 +441,25 @@ def public_model(cfg):
     return {'provider': cfg.get('provider', 'local'), 'model': cfg['model']}
 
 
-def identity(path, provider):
-    return {'app': 'carespan', 'workspace': Path(path).stem, 'ai': public_model(provider)}
+def identity(path, provider, legacy_qa=False, deployment_mode='private'):
+    return {'app': 'carespan', 'workspace': Path(path).stem, 'ai': public_model(provider),
+            'legacy_qa': legacy_qa, 'deployment_mode': deployment_mode}
 
 
-def same_server(path, port, provider=None):
+def same_server(path, port, provider=None, legacy_qa=False, deployment_mode='private'):
     try:
         with closing(http.client.HTTPConnection('127.0.0.1', port, timeout=2)) as client:
             client.request('GET', '/local-status')
             res = client.getresponse()
-            return res.status == 200 and json.loads(res.read(512)) == identity(path, provider or model.demo_configuration())
+            return res.status == 200 and json.loads(res.read(512)) == identity(
+                path, provider or model.demo_configuration(db_path=path, deployment_mode=deployment_mode), legacy_qa, deployment_mode)
     except (OSError, http.client.HTTPException, ValueError):
         return False
 
 
-def show_links(port, launch):
+def show_links(port, launch, legacy_qa=False):
     base = 'http://127.0.0.1:' + str(port)
-    for role in ('doctor', 'patient'):
+    for role in (('doctor', 'patient') if legacy_qa else ('doctor',)):
         print(base + '/' + role, flush=True)
         if launch:
             webbrowser.open_new_tab(base + '/' + role)
@@ -276,28 +472,41 @@ def main():
     parser.add_argument('--db', default='main', help='工作库名称。已存在则继续使用')
     parser.add_argument('--initial', choices=['empty', 'joined', 'pending', 'answered'], default='pending')
     parser.add_argument('--open', action='store_true')
+    parser.add_argument('--legacy-qa', action='store_true', help='仅在独立 qa- 工作库中启用旧患者端回归')
+    parser.add_argument('--deployment-mode', choices=['private', 'cloud'], default='private')
     parser.add_argument('--local-model', action='store_true', help='仅使用已有局域网模型')
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error('请输入有效的本机端口')
     try:
-        provider = model.configuration() if args.local_model else model.demo_configuration()
-        path = initialize(working_path(args.db), args.initial)
-        server = make_server(path, args.port, provider if args.local_model else None)
+        path = working_path(args.db)
+        check_mode(path, args.legacy_qa)
+        provider = None
+        if args.local_model:
+            try:
+                path_cfg = model_store.config_file(path).with_name('local-model.json')
+                require(model_store.contents(path_cfg), '尚未配置内网模型')
+                provider = model.configuration(path_cfg)
+            except Fault:
+                provider = model.disabled(args.deployment_mode, '内网模型配置不可用')
+        initialize(path, args.initial)
+        server = make_server(path, args.port, provider, legacy_qa=args.legacy_qa,
+                             deployment_mode=args.deployment_mode)
     except Fault as error:
         parser.error(error.reason)
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
-            if same_server(path, args.port, provider):
+            if same_server(path, args.port, provider, args.legacy_qa, args.deployment_mode):
                 print('随桥已经运行，继续使用同一工作库。')
-                show_links(args.port, args.open)
+                show_links(args.port, args.open, args.legacy_qa)
                 return
             parser.error(f'端口 {args.port} 已被占用，请用 --port 指定其他端口')
         raise
     with server:
         print('随桥 CareSpan · 仅限虚构数据 · Ctrl+C 退出', path, flush=True)
+        provider = server.provider
         print('问答服务', provider.get('provider', 'local'), provider['model'], flush=True)
-        show_links(server.server_port, args.open)
+        show_links(server.server_port, args.open, args.legacy_qa)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

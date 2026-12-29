@@ -42,13 +42,23 @@ def quoted(text):
 def intent(question):
     q = question.strip()
     if capability_only(q) or re.search(r'不执行|只回答|只咨询|暂不|先别|取消|暂停|请勿|不要(?!重复)|不发送|不派发|不创建(?:任何|问卷)|'
-                 r'无需派发|只查|能否|可否|是否|可以吗|假设|如果要|怎么|如何|说明流程|尚未确认|未确认|不确认|'
+                 r'无需派发|只查|假设|如果要|说明流程|尚未确认|未确认|不确认|'
                  r'(?:不|别|勿|禁止|不要|无需)(?:再|直接|实际|立即|进行)?(?:下发|创建问卷|发送|派发|发放|分发|执行|发给|发一)', q):
         return None
-    if not re.search(r'(派发|下发|发送|发给|发一|发放|分发|布置|创建).{0,80}(问卷|体验题)|问卷.{0,25}(派发|下发|发给|发送|发放|分发|布置|创建)', q):
-        return None
-    exact = re.match(r'^(?:我)?(?:已确认(?:只在当前|[，。,:：\s])|确认(?:派发|发送|下发|发放))', q)
-    return 'confirmed' if exact else 'draft'
+    # 只在指令部分识别动作。题干本身可以含问号、时间和“完成”等字样。
+    command = re.split(r'(?:标题|问卷名(?:称)?|题目|题干|问题|选项)\s*[:：]|[「“‘"《]', q, maxsplit=1)[0]
+    command = re.sub(r'\s+', '', command).rstrip('。！!，,：:；;')
+    recipient = r'(?:当前|这位|本次)?(?:患者|成员|入组)'
+    form = r'(?:一份|一个|一道|一张|一题|单题的?|单选的?|示例|简单的?|不计分的?|全新|新的?|体验|今天|今日){0,6}(?:问卷|体验题)'
+    action = r'(?:派发|下发|发送|发放|分发|布置|发)'
+    verb = rf'(?:(?:新建|创建)(?:并{action})?|{action})'
+    match = re.fullmatch(
+        r'(?P<confirmed>(?:我)?(?:已)?确认[，,。:：]?)?'
+        r'(?:请|帮我|麻烦|我要|今天|今日|现在|立即|再|只在当前(?:项目|入组|会话)|'
+        rf'(?:给|为|向){recipient}){{0,6}}'
+        rf'(?:{verb}(?:给{recipient})?{form}|(?:把|将){form}{action})(?:给{recipient})?', command)
+    if match:
+        return 'confirmed' if match['confirmed'] else 'draft'
 
 
 def parse_survey(question):
@@ -67,7 +77,7 @@ def parse_survey(question):
 def draft_message(e, spec):
     opts = '、'.join(spec['options'])
     return (f'请确认本次问卷内容。\n\n当前项目：{e["title"]}\n标题：{spec["title"]}\n'
-            f'题目：{spec["question"]}\n选项：{opts}\n日期：{day()}\n\n单选，不计分。尚未创建或派发。回复“确认派发”后，仅在该成员的患者端生效。')
+            f'题目：{spec["question"]}\n选项：{opts}\n日期：{day()}\n\n单选，不计分。待确认派发。')
 
 
 def confirmation_target(c, cid, question, confirm):
@@ -136,6 +146,8 @@ def perform(s, conversation, req, question, confirm):
     else:
         kind = intent(question)
         if not kind:
+            if re.fullmatch(r'(?:考虑|要不要|需要)?(?:派发|下发|发送|创建)(?:一份)?(?:体验|示例)?问卷[？?]', question):
+                return '你想查询已有问卷，还是新建一份问卷？本次未创建或派发。', {'channel': 'notice'}
             return
         if re.search(r'明天|后天|下周|每[天日周月]|定期|多题|多选|多道|群发|全体|[0-9]+月[0-9]+日|20[0-9]{2}-[0-9]|'
                      r'另一个|其他(?:成员|入组|项目|患者)|[2-9二两三四五六七八九十]([道份]题?|题)|[0-9]+[:：][0-9]{2}', question):
@@ -156,8 +168,7 @@ def perform(s, conversation, req, question, confirm):
     header = '同一问卷已存在，本次未重复派发。' if result['duplicate'] else '已派发 1 项任务。'
     answer = (f'{header}\n\n项目：{e["title"]}\n问卷：{spec["title"]}\n'
               f'题目：{spec["question"]}\n选项：{"、".join(spec["options"])}\n'
-              f'截止日期：{spec["due"]}\n\n单题必答、单选、不计分。仅在当前入组的患者端任务列表显示。'
-              '未创建共享模板，未改方案，未发送站外通知。')
+              f'截止日期：{spec["due"]}\n\n单选，不计分。未发送站外通知。')
     return answer, {'channel': 'receipt', 'task': result['id']}
 
 
@@ -191,7 +202,7 @@ def recent_history(c, cid):
 
 
 def plan_reads(s, eid, question, history, selector):
-    if not selector or not s.doctor or capability_only(question) or re.search('派发|下发|不执行任何写入|如何操作|流程说明', question):
+    if not selector or not s.doctor or capability_only(question) or intent(question):
         return {}
     permitted = SOURCES if eid else {k: v for k, v in SOURCES.items() if k.startswith('search_') or k == 'get_program_guideline'}
     member = s.member(s.enrollment(eid)['member']) if eid else None

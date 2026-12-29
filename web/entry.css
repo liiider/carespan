@@ -1,0 +1,151 @@
+html, body { background: var(--page-mobile); }
+body { font-size: 16px; }
+#entry {
+  margin: auto;
+  max-width: 500px;
+  padding: max(30px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+  min-height: 100dvh;
+}
+#entry.centered { display: grid; align-content: center; padding-bottom: 12dvh; }
+.identity { display: flex; align-items: center; gap: 12px; margin: 6px 2px 28px; }
+.identity > span, .consult-avatar, .status-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--dark);
+  background: var(--brand-tint);
+}
+.identity b { font-size: 18px; }
+.identity small { display: block; color: var(--muted); font-size: 14px; }
+h1 { font-size: 28px; }
+.card { border-radius: var(--radius-lg); margin-top: 18px; }
+.btn.wide { margin-top: 24px; font-size: 16px; min-height: 50px; border-radius: var(--radius-md); }
+.field-group, .consent-group { padding: 0 16px; }
+#register label { display: flex; gap: 12px; align-items: center; min-height: 56px; padding-block: 10px; }
+#register label + label { border-top: 1px solid var(--line); }
+.field-group label { white-space: nowrap; font-weight: 500; }
+.field-group input { min-width: 0; padding: 2px 0; text-align: right; font: inherit; font-weight: 400; border: 0; }
+.field-group input:focus { outline: none; }
+.field-group label:focus-within { color: var(--dark); }
+.field-group label:has(:focus-visible) { outline: 3px solid var(--brand-ring); outline-offset: 2px; border-radius: 8px; }
+.field-group input:not(:focus) { color: var(--ink); }
+.consent-group label { cursor: pointer; font-size: 15px; color: var(--text); }
+.consent-group input { width: 20px; height: 20px; flex: none; margin: 0; }
+.contact { text-align: center; color: var(--muted); font-size: 14px; margin-top: 22px; line-height: 1.8; }
+.status-panel { text-align: center; padding: 32px 22px 24px; }
+.status-panel h1 { font-size: 22px; }
+.status-icon { width: 64px; height: 64px; margin-bottom: 20px; }
+.status-icon.success { color: var(--good-ink); background: var(--good-bg); }
+.status-panel > p:not(.error) { color: var(--text); margin-top: 12px; }
+.status-panel .text-action { margin-top: 20px; }
+.pair-code { display: block; margin-top: 4px; font: 650 36px var(--font-mono); letter-spacing: .14em; }
+.fixed-address { font: 13px var(--font-mono); display: grid; place-items: center; min-height: 44px; }
+#entry.consult {
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  max-width: 680px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.consult-bar, .ask-bar {
+  background: var(--chrome-bar);
+  -webkit-backdrop-filter: var(--glass);
+  backdrop-filter: var(--glass);
+  padding: 8px 18px;
+}
+.consult-bar {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding-top: max(10px, env(safe-area-inset-top)); border-bottom: 1px solid var(--line);
+}
+.consult-avatar { width: 40px; height: 40px; }
+.text-action, #more { color: var(--dark); min-width: 44px; min-height: 44px; font-size: 15px; }
+#more { letter-spacing: 2px; font-weight: 700; font-size: 18px; }
+.consult-bar h1, .project-name, #project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.consult-bar h1 { font-size: 17px; line-height: 1.4; }
+.project-name, #project { font-size: 13px; color: var(--muted); }
+#project { width: 100%; border: 0; background: transparent; padding: 0; }
+#more-dialog { margin: auto auto max(12px, env(safe-area-inset-bottom)); width: min(420px, 94%); padding: 0; }
+#more-dialog button { display: block; width: 100%; min-height: 56px; color: var(--dark); font-size: 17px; }
+#more-dialog #unbind-device, #unbind { color: var(--danger); }
+#unbind-device { border-block: 1px solid var(--line); }
+#more-dialog form button { font-weight: 600; }
+#more-dialog button:focus-visible { outline-offset: -3px; }
+.contact span { display: block; }
+.single .contact { font-size: 13px; line-height: 1.5; margin-top: 16px; }
+.dialogue { overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.chat-intro { margin: auto; text-align: center; padding-block: 20px; }
+
+.bubble { padding: 12px 16px; border-radius: 20px; white-space: pre-wrap; max-width: 88%; line-height: 1.6; }
+.bubble.mine { align-self: end; background: var(--brand); color: white; }
+.bubble.reply { align-self: start; background: var(--paper); border: 1px solid var(--card-line); }
+.ask-bar { padding: 12px 14px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.ask-bar p:not(.error) { text-align: center; color: var(--muted); font-size: 12px; margin-top: 9px; }
+.ask-bar .error { padding: 0 4px 10px; }
+#ask { display: flex; align-items: end; gap: 8px; }
+#ask textarea { border-radius: 22px; resize: none; padding-inline: 16px; field-sizing: content; max-height: 120px; }
+#ask button { width: 44px; height: 44px; flex: none; padding: 0; border-radius: 50%; }
+@media (max-width: 360px) {
+  #entry { padding: 20px 14px; }
+  .identity { margin-bottom: 18px; }
+  .card { margin-top: 12px; }
+  .status-panel { padding-inline: 16px; }
+  .contact { font-size: 13px; line-height: 1.55; }
+  .consent-group label { font-size: 14px; }
+  .field-group, .consent-group { padding: 0 14px; }
+  #register label { padding-block: 6px; }
+  .btn.wide, .contact { margin-top: 16px; }
+}
+
+.single h1, .single legend, .progress, .bubble, .picked, .send-files, #entry .contact { overflow-wrap: anywhere; }
+.single h1 { line-height: 1.3; }
+.task-info { margin-top: 10px; color: var(--muted); font-size: 14px; flex-wrap: wrap; }
+
+.single .question { border: 0; padding: 0; margin: 26px 0 0; min-inline-size: 0; }
+.single legend { font-weight: 600; padding: 0 2px; margin-bottom: 10px; }
+.single legend span { color: var(--danger); }
+.single .answer-list { background: var(--paper); padding: 0 16px; border-radius: var(--radius-lg); border: 1px solid var(--card-line); box-shadow: var(--shadow-card); }
+.single .answer { min-height: 54px; display: flex; gap: 12px; align-items: center; cursor: pointer; padding-block: 10px; }
+.single .answer + .answer, .progress > div + div, .picked + .picked { border-top: 1px solid var(--line); }
+.single .answer:has(:checked) { color: var(--dark); font-weight: 600; }
+.single input, .send-files input { flex: none; width: 20px; height: 20px; margin: 0; }
+.single .prose, .report-picker { background: var(--paper); border-radius: var(--radius-lg); padding: 18px; }
+.report-picker { padding-bottom: 10px; }
+.report-picker h2 { font-size: 18px; }
+.report-picker p, .progress p { white-space: pre-wrap; margin-top: 6px; }
+.report-picker small, .progress small { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; }
+.report-picker .text-action { margin-top: 4px; }
+.picked { display: flex; gap: 12px; font-size: 14px; align-items: center; justify-content: space-between; }
+.picked a { display: flex; gap: 8px; min-width: 0; min-height: 44px; align-items: center; }
+.picked img { width: 38px; height: 38px; border-radius: 7px; object-fit: cover; }
+.picked button, .send-files button { flex: none; }
+.single .error { margin-top: 12px; }
+.progress { flex: none; padding: 0 18px; margin: 0; }
+.progress > div { padding-block: 16px; }
+.progress h3 { font-size: 15px; color: var(--text); }
+.progress .receipt { flex-wrap: nowrap; }
+.receipt .badge { flex: none; }
+
+.bubble.receipt { background: var(--good-bg); color: var(--good-ink); align-self: center; }
+.ask-bar #files { max-height: 16dvh; overflow: auto; }
+.ask-tools { margin-top: 4px; padding-inline: 4px; }
+#handoff { font-weight: 600; }
+.ask-bar #files:not(:empty) { margin-bottom: 10px; padding: 4px 10px; border-radius: var(--radius-md); background: var(--surface-fill); }
+#ask button[hidden] { display: none; }
+#handoff.primary { color: white; border-radius: var(--radius-pill); }
+.ask-bar p:not(.error) { margin: 0; }
+.ask-bar textarea, #handoff-dialog textarea { font-size: 16px; }
+.send-files label { flex: 1; min-width: 0; flex-wrap: nowrap; cursor: pointer; min-height: 44px; }
+#handoff-dialog .btn, #project, #entry .check-line { min-height: 44px; }
+#handoff-dialog .dialog-footer { margin-top: 0; }
+@media (max-width: 360px) {
+  .ask-tools .text-action { font-size: 14px; }
+  .ask-bar { padding-inline: 12px; }
+  .consult-bar { padding-inline: 16px; }
+  .progress { padding: 0 14px; }
+  .receipt { font-size: 14px; }
+  .chat-intro { padding-block: 4px; }
+}

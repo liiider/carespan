@@ -183,7 +183,7 @@ async function exchange(d, p) {
   await d.locator('.pm-patient-card').filter({ hasText: mrn }).click()
   await d.locator('.enrollment-card').click()
   await d.locator('.case-progress').waitFor()
-  const taskList = d.locator('.case-actions [data-kind=tasks]')
+  const taskList = d.locator('.case-section-head [data-kind=tasks]')
   for (const [index, kind, title] of [
     [1, 'scale', '本地单选第二版'],
     [2, 'article', '材料核对'],
@@ -197,8 +197,7 @@ async function exchange(d, p) {
     await form.locator('select[name=version]').selectOption(value)
     await form.locator('input[type=checkbox]').check()
     await submit(d)
-    await taskList
-      .locator('.badge')
+    await d.locator('.case-section-head:has([data-kind=tasks]) > .row:first-child .badge')
       .filter({ hasText: String(index) })
       .waitFor()
   }
@@ -208,7 +207,8 @@ async function exchange(d, p) {
   await p.locator('dialog a.notice').first().click()
   await p.locator('.task-tile').first().waitFor()
   assert.equal(await p.locator('.task-tile').count(), 2)
-  await p.locator('.task-tile').filter({ hasText: '材料核对' }).click()
+  assert.equal(await p.locator('.task-tile').filter({ hasText: '材料核对' }).count(), 1)
+  await p.locator('#popup-title').filter({ hasText: '材料核对' }).waitFor()
   await p
     .locator('#answer-form')
     .filter({ hasText: '发布正文' + id })
@@ -221,6 +221,10 @@ async function exchange(d, p) {
   await p.waitForFunction(() => document.querySelectorAll('.task-tile.done').length === 2)
   await p.locator('#tab-record').click()
   await p.locator('.record-list').waitFor()
+  assert.equal(await p.locator('.record-list > *').count(), 2)
+  await p.locator('.record-group summary').filter({hasText: '本地单选第二版'}).click()
+  assert.match(await p.locator('.record-group summary').innerText(), /量表/)
+  assert.equal(await p.locator('.record-group button:visible').count(), 2)
   assert.equal(await p.locator('.record-list button').count(), 3)
   await click(p, 'upload-report')
   await p.locator('#report-form input[type=file]').setInputFiles({
@@ -233,13 +237,13 @@ async function exchange(d, p) {
   })
   await submit(p)
   await p.locator('.record-list button').filter({ hasText: 'test.png' }).waitFor()
-  await click(d, 'case-refresh')
-  await d.locator('.case-actions [data-kind=assessments] .badge').filter({ hasText: '1' }).waitFor()
-  await d.locator('.case-actions [data-kind=assessments]').click()
+  await d.reload()
+  await d.locator('.case-section-head [data-kind=assessments] .badge').filter({ hasText: '1' }).waitFor()
+  await d.locator('.case-section-head [data-kind=assessments]').click()
   await d.locator('dialog h3').filter({ hasText: '1 · 已选择' }).waitFor()
   await capture(d, '计分量表回查')
   await close(d)
-  await d.locator('.case-actions [data-kind=documents]').click()
+  await d.locator('.case-section-head [data-kind=documents]').click()
   await d.locator('dialog .case-item').filter({ hasText: 'test.png' }).click()
   const down = d.waitForEvent('download')
   await d.locator('dialog a').click()
@@ -255,6 +259,8 @@ async function exchange(d, p) {
   await p.locator('#tab-consult').click()
   await p.locator('#ai-input').waitFor()
   assert.equal(await p.locator('#ai-input').isDisabled(), true)
+  assert.equal(await p.locator('#tab-consult').getAttribute('aria-disabled'), 'true')
+  assert.match(await p.locator('.care-ended').innerText(), /已完成.*只读/)
   verify('入组链接、绑定虚构成员、两条通知、量表和患教派发、提交与回查、报告下载、结束后咨询禁用')
 }
 async function main() {
@@ -290,6 +296,7 @@ async function main() {
   try {
     await p.goto(base + '/doctor')
     await p.locator('#doctor-login button[type=submit]').click()
+    await p.locator('a[href="#programs"]').click()
     await p.locator('.dm-grid').first().waitFor()
     await editPlan(p)
     await library(p)
