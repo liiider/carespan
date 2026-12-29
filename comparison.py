@@ -61,11 +61,51 @@ def inputs(s, eid, todo, question):
     return dict(professional=base, personal=full)
 
 
+def controlled(s, eid, todo, question):
+    """同条件评阅。只改变医生私有依据，两份都排除整段常用回复与现成回信。"""
+    s.medical()
+    replies = [r['id'] for r in rows(s.db, '''SELECT k.id FROM knowledge_item k
+               JOIN knowledge_version v ON v.item=k.id AND v.version=k.active
+               WHERE k.owner=? AND v.kind='reply' ''', s.owner)]
+    base, full = (context.collect(s, eid, todo, question, public_only=professional,
+                                  ignore=replies, include_hints=False) for professional in (True,False))
+    require(base['facts']==full['facts'], CHANGED,409)
+    require(not base['conflict'] and not full['conflict'], '有互相冲突的资料，请先核对依据',409)
+    require(not full.get('file_gaps'), '原文有缺口，请先核对依据',409)
+    # 由完整权限查询决定可用说明，避免只查公共类别时漏掉停用、冲突或排除。
+    base['patient'] = full['patient']
+    extras = [x for x in full['knowledge'] if x['category'] not in knowledge.PROFESSIONAL]
+    full['knowledge'] = base['knowledge'] + extras
+    documents=[x for x in full['sources'] if x['kind']=='literature']
+    extra_ids={x['ref'] for x in extras}
+    full['sources'] = base['sources'] + documents + [
+        x for x in full['sources'] if x['kind']=='personal' and x['id'] in extra_ids]
+    for view in (base,full):
+        # 当前回执已有的公开回复不进入对照。完整版本指纹仍用于并发复核。
+        view['facts']['对应反馈'] = []
+        view['sources'] = [x for x in view['sources'] if x['kind']!='feedback']
+        view['reference_format'] = bool(documents and full['patient'])
+        view['file_format'] = bool(documents)
+    return dict(professional=base,personal=full)
+
+
+def verify(s, eid, todo, question, views, fixed):
+    if fixed:
+        live = controlled(s,eid,todo,question)
+        for side in SIDES:
+            require(live[side]['hash']==views[side]['hash'], CHANGED,409)
+        return
+    for side in SIDES:
+        live = context.collect(s,eid,todo,question,public_only=side=='professional',include_hints=False)
+        require(live['hash']==views[side]['hash'], CHANGED,409)
+
+
 def create(s, d, cfg):
     s.medical()
     require(d.get('confirmed') is True, '请确认同题对照')
     key = text(d.get('request_id'), '请求编号', 80)
     question = text(d.get('question'), '对照问题', 1000)
+    fixed = choice(d.get('protocol','standard'), ('standard','fixed'), '对照方式') == 'fixed'
     fingerprint = context.digest(d)
     c = s.db
     with c:
@@ -75,7 +115,7 @@ def create(s, d, cfg):
         if existing:
             require(fingerprint == existing['fingerprint'], '请求内容不同，请重新对照', 409)
             return detail(s, existing)
-        views = inputs(s, eid, todo, question)
+        views = (controlled if fixed else inputs)(s, eid, todo, question)
     variants = {}
     for side in SIDES:
         view = views[side]
@@ -83,20 +123,17 @@ def create(s, d, cfg):
             # 首次推理期间医生可能撤回了个人资料或结束了入组。
             with c:
                 c.execute('BEGIN')
-                for variant in SIDES:
-                    live = context.collect(s, eid, todo, question, public_only=variant == 'professional',
-                                           include_hints=False)
-                    require(live['hash'] == views[variant]['hash'], CHANGED, 409)
+                verify(s,eid,todo,question,views,fixed)
         generated = context.generate(s, eid, view, cfg)
         variants[side] = dict(**generated, knowledge=view['knowledge'], patient=view['patient'])
+        if fixed:
+            variants[side].update(protocol='fixed', originals=[x for x in view['sources'] if x['kind']=='literature'])
     comparable = all(v['mode'] == 'private' and v['model'] == cfg['model'] for v in variants.values())
     base = views['professional']
-    common = [x for x in base['sources'] if x['kind'] != 'personal']
+    common = [x for x in base['sources'] if x['kind'] not in ('personal','literature')]
     with c:
         c.execute('BEGIN IMMEDIATE')
-        for side in SIDES:
-            live = context.collect(s, eid, todo, question, public_only=side == 'professional', include_hints=False)
-            require(live['hash'] == views[side]['hash'], CHANGED, 409)
+        verify(s,eid,todo,question,views,fixed)
         rid = c.execute("""INSERT INTO comparison(eid,todo,owner,request,fingerprint,question,model,created,
                            facts,sources,variants,comparable,reverse_order) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (eid, todo, s.owner, key, fingerprint, question, cfg['model'], stamp(), j(base['facts']),

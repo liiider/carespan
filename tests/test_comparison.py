@@ -141,3 +141,41 @@ class Comparison(BoundCase):
         self.assertEqual(len(private.requests), 1)
         self.assertNotIn(EXTRA, j(private.requests))
         self.assertEqual(self.sql('SELECT count(*) FROM comparison'), 2)
+
+    def test_matched_evidence_excludes_prior_reply_and_does_not_offer_personal_patient_copy_as_gain(self):
+        self.configure()
+        canned='之前的清单不需要再次询问，请原样发出。'
+        self.doctor('knowledge-save', note(kind='reply',title='整段常用回复', body=canned, request_id='ready'))
+        self.act('public_reply',content='当次回信不得进入评阅',visible_to_patient=True)
+        http, _ = start_model(self)
+        http.generate = echo
+        self.compare(400,protocol='other')
+        result=self.compare(protocol='fixed')
+        self.assertTrue(result['comparable'])
+        self.assertEqual(result,self.compare(protocol='fixed'))
+        self.assertEqual(len(http.requests),2)
+        first,second=[json.loads(x['messages'][-1]['content']) for x in http.requests]
+        self.assertEqual(first['业务事实'],second['业务事实'])
+        self.assertEqual(first['患者可读说明'],second['患者可读说明'])
+        self.assertIn(EXTRA,j(first['患者可读说明']))
+        for token in [canned,'当次回信不得进入评阅','不发送的内部备注','小桥']:
+            self.assertNotIn(token,j([result,http.requests]))
+        for key in (PREFERENCE,self.experience['body'],self.notes['body']):
+            self.assertNotIn(key,j(first))
+            self.assertIn(key,j(second))
+        self.assertEqual(result['variants']['professional']['protocol'],'fixed')
+        self.assertEqual(self.sql('SELECT count(*) FROM comparison_review'),0)
+        self.assertEqual(self.sql('SELECT count(*) FROM assist_draft'),0)
+        self.assertEqual(len(self.session(self.cookie)['replies']),1)
+
+    def test_revalidate_both_approval_sets_between_paired_reads(self):
+        self.configure()
+        http, _ = start_model(self)
+        def revoke(req):
+            self.doctor('knowledge-disable',dict(id=2,revision=1,reason='复核',confirmed=True,request_id='revoke'))
+            return echo(req)
+        http.generate=revoke
+        self.compare(409,protocol='fixed')
+        self.assertEqual(len(http.requests),1)
+        self.assertEqual(self.sql('SELECT count(*) FROM comparison'),0)
+        self.assertEqual(self.sql('SELECT count(*) FROM comparison_review'),0)

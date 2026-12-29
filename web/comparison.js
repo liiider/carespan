@@ -15,6 +15,8 @@ function variant(r, side, label) {
       ${v.knowledge.map(x => `<div class="mt8">
         <a href="#knowledge/personal/${x.ref}/${x.version}" target="_blank" rel="noopener">${esc(x.title)} v${x.version} ↗</a>
         <p class="prose">${esc(x.body)}</p><small>${esc(x.source)}</small></div>`).join('')}
+      ${(v.originals || []).map(x => `<div class="mt8">
+        <b>${esc(x.label)}</b><p class="prose">${esc(x.body)}</p></div>`).join('')}
       ${v.patient.map(x => `<div class="mt8"><b>批准说明 · ${esc(x.title)} v${x.version}</b>
         <p class="prose">${esc(x.body)}</p><small>${esc(x.source)}</small></div>`).join('')}
     </details></section>`
@@ -58,12 +60,14 @@ export function bindComparison(host, { active, target, run, sourceList, initial 
     if (!host.isConnected) return
     const result = $('.comparison-result', container)
     const same = r.variants.professional.reply === r.variants.personal.reply
+    const fixed = r.variants.professional.protocol === 'fixed'
     let revealed = !r.comparable || !!r.reviews.length
     const order = (r.reverse_order ? [...variants].reverse() : variants).map(([side, title], i) =>
       [side, `回答${i ? '乙' : '甲'}<span class="comparison-group" ${revealed ? '' : 'hidden'}> · ${title}</span>`])
     result.innerHTML = `<div class="between"><strong>${esc(r.model)} · ${r.todo ? '回执 ' + r.todo : '个案回顾'}</strong>
       <small>${esc(r.created)}</small></div>
       <p class="prose">${esc(r.question)}</p>
+      <small>${fixed ? '同条件核对 · 两组的批准说明相同，已排除常用回复和本次回信。' : '常规对照 · 两组的批准说明可能不同。'}</small>
       ${!r.comparable ? '<p class="needs-check">两组未同时获得同一私有模型的完整输出，仅供核对资料，不作模型效果评阅。</p>' :
         `<small>两组病例与问题一致。${same ? '本次回复文字相同。' : '回复有差异，请核对来源、遗漏和越界情况。'}</small>`}
       ${revealed ? '' : '<div class="row comparison-reveal"><small>随机排列，先独立评阅。</small><button class="plain" type="button">显示分组</button></div>'}
@@ -106,6 +110,7 @@ export function bindComparison(host, { active, target, run, sourceList, initial 
       container.innerHTML = `<div class="between"><h3>同题对照</h3><select aria-label="历史对照" hidden></select></div>
         ${active ? `<small>用相同的病例、问题和模型配置，先查公共专业资料，再加入个人知识、经验与偏好。结果仅留作评阅。</small>
         <form class="comparison-ask stack">${area('对照问题', 'question', initial().slice(0,1000), 'required rows="2" maxlength="1000" placeholder="用新的问法核对自己的做法带来了什么变化"')}
+        <label class="check"><input type="checkbox" name="fixed" />同条件核对，固定批准说明并排除现成回复</label>
         <div class="row"><button class="btn small" type="submit">生成两组草稿</button>
         <small class="comparison-state" role="status"></small></div></form>` : ''}
         <div class="comparison-result stack" hidden></div>`
@@ -121,7 +126,8 @@ export function bindComparison(host, { active, target, run, sourceList, initial 
         e.preventDefault()
         run(async () => {
           const status = $('.comparison-state', ask)
-          const payload = { ...target(), question: ask.elements.question.value.trim(), confirmed: true }
+          const payload = { ...target(), question: ask.elements.question.value.trim(), confirmed: true,
+            protocol: ask.elements.fixed.checked ? 'fixed' : 'standard' }
           const key = JSON.stringify(payload)
           if (request?.key !== key) request = { key, id: crypto.randomUUID() }
           status.textContent = '正在按同一份记录核对两组内容…'
