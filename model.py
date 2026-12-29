@@ -184,12 +184,22 @@ def save_settings(data, db_path=None, deployment_mode=None):
         return cfg
 
 
+def structured(cfg, name, properties):
+    """每次调用单独指定返回结构。只有本地推理使用，不属于工作库可填参数。"""
+    if cfg.get('provider') != 'local' or cfg.get('deployment_mode') != 'private':
+        return cfg
+    schema = dict(type='object', properties=properties, required=list(properties), additionalProperties=False)
+    return dict(cfg, _format={'type': 'json_schema', 'json_schema': dict(name=name, strict=True, schema=schema)})
+
+
 def payload(cfg, messages):
     spec = {'model': cfg['model'], 'messages': messages, 'stream': True, 'stream_options': {'include_usage': True}}
     if cfg.get('provider') == 'openai':
         options = {'store': False, 'reasoning_effort': cfg.get('reasoning_effort', 'none')}
     else:
         options = generation_params(cfg)
+        if cfg.get('_format') and cfg.get('provider') == 'local' and cfg.get('deployment_mode') == 'private':
+            spec['response_format'] = cfg['_format']
     spec.update({k: v for k, v in options.items() if v is not None})
     return spec
 

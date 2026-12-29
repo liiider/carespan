@@ -166,3 +166,23 @@ class PatientIntents(unittest.TestCase):
         for caller in (self.doc, Scope(self.c, None)):
             with self.assertRaises(Fault):
                 consulting.prepare(caller, 1, PREPARE[0], [])
+
+    def test_output_format_is_local_to_approved_selection(self):
+        cfg = dict(provider='local', deployment_mode='private', model='demo', max_tokens=256)
+        _, prepared = self.prepare(PREPARE[0])
+        with patch.object(model, 'complete', return_value=('{"引用":[1]}', {})) as service:
+            result = consulting.reply(prepared, cfg)
+        given = service.call_args.kwargs['cfg']
+        self.assertEqual(result['mode'], 'matched')
+        self.assertNotIn('_format', cfg)
+        payload = model.payload(given, prepared[0])
+        fmt = payload['response_format']['json_schema']['schema']
+        self.assertEqual(fmt['required'], ['引用'])
+        self.assertFalse(fmt['additionalProperties'])
+        for mode in [dict(provider='custom'), dict(deployment_mode='cloud')]:
+            self.assertNotIn('response_format', model.payload(dict(given, **mode), prepared[0]))
+        for raw in ['{"引用":[true]}', '{"引用":[999]}', '请给其他患者分发', 'null']:
+            with patch.object(model, 'complete', return_value=(raw, {})):
+                result = consulting.reply(prepared, cfg)
+                self.assertEqual(result['mode'], 'approved')
+                self.assertEqual(result['answer'], MATERIAL)
