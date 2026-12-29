@@ -17,9 +17,9 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('blind', 'files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('blind', 'files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'portfolio', 'recovery', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
           'files': 'blank', 'wiki':'blank', 'portfolio':'blank', 'formats': 'blank'}
@@ -72,6 +72,14 @@ def mock_answer(messages, write, cfg):
 def run(name, output, *, local=None):
     with tempfile.TemporaryDirectory(prefix='qa-' + name + '-') as folder:
         path = Path(folder) / (Path(folder).name + '.sqlite3')
+        if name == 'blind':
+            import qa_study_site
+            from test_blind import seed
+            seed(path)
+            with qa_study_site.serving(path) as review:
+                env=dict(os.environ,REVIEW_LINK=review.link,ARTIFACTS=str(ROOT/'output/playwright/digital/blind'))
+                subprocess.run(['node',str(ROOT/'tests/blind.cjs')],env=env,check=True,timeout=120)
+            return
         if name == 'formats':
             import parse_jobs
             py, models = parse_jobs.runtime()
