@@ -1,5 +1,6 @@
 import json
 import re
+import case_review
 import knowledge
 import reader
 from budgets import READ
@@ -135,9 +136,18 @@ def prepare(s, eid, question, history=(), trace=None, tools=(), selection=None):
         names = {name for name, group in reader.match_names(reader.authorized(s.db),question) if group}
         facts_query = re.sub('《([^》]+)》',lambda m: '' if reader.normalized(m[1]).replace(' ','') in names
                              else m[0],question)
-    context = {'日期': day(), '系统记录': inventory(s, e, facts_query, trace, tools), '参考摘录': '未提供'}
-    selection = selection or knowledge.select(s, e, question)
-    outline, refs = materials(s, e, question, history, trace, tools, selection)
+    verify = case_review.topics(facts_query) if e and s.doctor and not s.legacy_qa else []
+    if verify and ('《' in question or reader.match_names(reader.authorized(s.db),question)):
+        verify = []
+    context = {'日期': day(), '系统记录': inventory(s, e, facts_query, trace, tools, verify=verify), '参考摘录': '未提供'}
+    if verify:
+        context['个案核对'] = verify
+        context['系统记录'] = case_review.restrict(context['系统记录'],verify)
+        selection = dict(refs=[], skipped=[], conflict=False)
+        outline, refs = [], []
+    else:
+        selection = selection or knowledge.select(s, e, question)
+        outline, refs = materials(s, e, question, history, trace, tools, selection)
     if trace.reading and trace.reading.gaps:
         context['阅读缺口'] = trace.reading.gaps
     if selection['conflict']:

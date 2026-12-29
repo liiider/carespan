@@ -110,3 +110,26 @@ class ReceiptQueries(BoundCase):
         self.assertIn('未查到', denied)
         self.assertNotIn('稍后补交', denied)
         self.assertIn('另一项目的选择', self.ask('回执 3 选了什么？'))
+
+    def test_multiple_numbers_and_a_followup_are_checked_again_after_reentry(self):
+        self.forms()
+        history=self.ask('请查回执 1 和回执 2 的进度')
+        self.assertIn('回执 1',history)
+        self.assertIn('回执 2',history)
+        repeated=self.ask('那医生分别回复了什么？')
+        self.assertIn('前次反馈',repeated)
+        self.assertIn('这次已经确认',repeated)
+        self.assertIn('哪一份',self.ask('那一份呢？'))
+        self.doctor('end',dict(eid=self.eid,state='已完成'))
+        new=self.doctor('join',dict(member=1,ref=self.plan['ref'],ver=self.plan['current']))['eid']
+        self.write(self.create(eid=new,title='清单核对',question='重新开始的选择'),dict(answers={'q1':0}))
+        self.act('public_reply',id=3,content='本次清单已核对',visible_to_patient=True)
+        self.round.update(eid=new,round='re-enter')
+        for q,word in (('回执1和回执3的回复','本次清单已核对'),
+                       ('回执 2、3 分别选了什么？','重新开始的选择')):
+            answer=self.ask(q)
+            self.assertIn(word,answer)
+            self.assertIn('未查到',answer)
+            for phrase in ('前次反馈','这次已经确认','稍后补交'):
+                self.assertNotIn(phrase,answer)
+        self.assertIn('前次反馈',j(self.doctor('person?id=1')['timeline']))

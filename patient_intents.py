@@ -13,18 +13,20 @@ PREPARATION = re.compile(
 MISS_HELP = re.compile('忘|漏|没测|没量|没做|未测|没带|没有量|补|怎么填|咋填|如何填|空着|估计数')
 READINGS = re.compile('最近|上次|上[两二三四五\\d]+次|第.次|查[看下询一]|前天|昨天|哪天|多少|哪几|数值|填了|'
                       '以前|历史|记录|上回|读数|几次|看一?看|哪次')
-NEXT = re.compile('(?:下[一]?[次回趟]|之后|下回|接下来|后面).{0,12}(?:联系|跟进|随[诊访]|哪天|几号|时间|日期|安排|计划)|'
-                  '(?:啥时候|啥时|什么时候|哪天|几号).{0,8}(?:联系|跟进|随[诊访]|找我|打电话)|'
+NEXT = re.compile('(?:下[一]?[次回趟]|之后|下回|接下来|后面).{0,12}(?:联系|跟进|随[诊访]|哪天|几号|时间|日期|安排|计划|打电话|回电|来电)|'
+                  '(?:啥时候|啥时|什么时候|哪天|几号).{0,8}(?:联系|跟进|随[诊访]|找我|打电话|回电|来电)|'
                   '随[访诊].{0,10}(哪天|几号|时间|日期|什么时候)|再随[诊访]')
+KEEP = re.compile('留存|保管|保存|保留|留着|收好|留哪|留下|存放')
 DELIVERED = re.compile('传成功|送达|查收|到您|到你|到没|到了|看到|收[到没]|收到|收了|收着|收下|传了|传上|传过|'
                        '送到|发过去|交上|交过|提交|交了|回执|有没收到|有没有收到|上传成功|传给|发给|发成功')
 SHARED = re.compile('那份|那一份|那张|那个单子|上次那[份张]|上一份|这个报告|那一张')
 DIRECT_ASK = re.compile('吗|嘛|呢|么|啥|哪|几|谁|咋|如何|有没有|要不要|能否|可否|是否|多少|怎么|正常|需要|没[有呀啊]*$')
 HARD_BREAK = re.compile(r'([?？；;\n]+|[。！!]+|此外|另外|再请问|还想问|顺便问|再问一下|还有(?=.{3,}))')
-SOFT_BREAK = re.compile('([，,、]|以及|(?<=[吗嘛么呢])和|(?<=[吗嘛呢])(?=下次|接下来|复查|医生|我上次|报告|上次))')
+SOFT_BREAK = re.compile('([，,、]|以及|和|与|(?<=[吗嘛呢])(?=下次|接下来|复查|医生|我上次|报告|上次))')
 HINTS = {
     '材料准备': '复查材料 准备材料 要带什么',
     '缺测填写': '居家监测 漏测 没测 怎么补',
+    '材料留存': '',
 }
 
 
@@ -40,13 +42,17 @@ def classify(q):
         return '历次任务'
     if records.OUTSTANDING.search(q) and not re.search('复查|报告|材料|资料', q):
         return '待交任务'
+    if KEEP.search(q) and not records.REPLY.search(q) and not records.STATUS.search(q):
+        return '材料留存'
     if PREPARATION.search(q) or concepts.REPEAT.matches(q):
         return '材料准备'
     if (NEXT.search(q) or concepts.PLAN.matches(q)) and not records.INSTRUCTIONS.search(q):
         return '随访安排'
+    if records.APPOINTMENT.search(q):
+        return '就诊预约'
     if records.REPLY.search(q.replace('回执', '')):
         return '公开回复'
-    if (DELIVERED.search(q) and not records.INSTRUCTIONS.search(q)) or SHARED.search(q):
+    if ((DELIVERED.search(q) or records.STATUS.search(q)) and not records.INSTRUCTIONS.search(q)) or SHARED.search(q):
         return '收件状态'
     return ''
 
@@ -56,6 +62,8 @@ def boundary(left, separator, right):
         return False
     # 标题里的标点、作答前提和限定词不能被分离。明确提问即使无法分类也要保留为独立项。
     if left.rfind('《') > left.rfind('》'):
+        return False
+    if records.RECEIPT.search(left) and records.MORE_RECEIPT.match(separator+right):
         return False
     # 问号后的补充也可能只是背景，例如“我已经交过了”。不能因此列出其他事项的回执。
     if (classify(left) in HINTS and not DIRECT_ASK.search(right)
@@ -67,6 +75,12 @@ def boundary(left, separator, right):
     if left.endswith(('如果', '假如', '假设', '比如')) or re.search('^(?:若|如果|假如|假设)', left) and not DIRECT_ASK.search(left):
         return False
     a, b = classify(left), classify(right)
+    if separator in ('和','与','以及','、'):
+        # “报告和原件”是同一意图下的并列对象。“进度和回复”才是可分别核对的两件事。
+        if not (a and b and a != b) and not left.endswith(('吗','嘛','呢','么')):
+            return False
+        if {a,b}=={'收件状态','公开回复'}:
+            return True
     if not DIRECT_ASK.search(left) and a == '收件状态' and b == '材料准备':
         return False
     if a == '缺测填写' and not b and re.search('填|记录|写|补|记|空', right):

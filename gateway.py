@@ -2,6 +2,7 @@
 import json
 import re
 
+import case_review
 import course
 import grounding
 import model
@@ -173,7 +174,22 @@ def answer(messages, emit, cfg, *, allow_records=False):
         emit(body)
         return body, {'boundary': '按记录整理', 'channel': 'records'}
     if not cloud(cfg):
-        if originals and allow_records:
+        if data.get('个案核对') and allow_records:
+            groups = case_review.panels(data['系统记录'],data['个案核对'])
+            try:
+                if cfg.get('provider')=='disabled':
+                    raise Fault('模型未启用',503)
+                body,status = case_review.select(question,groups,cfg)
+            except Fault as error:
+                if error.status<500:
+                    raise
+                reason = '模型未启用' if cfg.get('provider')=='disabled' else '病程标注未完成，请核对记录'
+                boundary = '按记录整理 · '+reason
+                status = dict(channel='records',boundary=boundary)
+                body = boundary+'\n\n'+case_review.render(groups)
+            emit(body)
+            return body,status
+        elif originals and allow_records:
             highlights, status, reason = grounding.focus(question, originals, cfg)
             if highlights:
                 rest = [x for x in records if x.get('类别') != '原文参考']

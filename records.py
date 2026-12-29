@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import re
+import case_review
 import concepts
 import course
 import workload
@@ -15,17 +16,22 @@ TASKS = re.compile('任务|待办|完成|随访|随诊|待做|打卡|已办|逾�
 WORKLOAD = re.compile('工作台|待办|待处理|待交|待提交|待反馈|待转发|待补充|应跟进|应发|超时|逾期|'
                       '没交|未交|未提交|未处理|要处理|要反馈|要跟进|需处理|还没交|未完成的?任务')
 FOLLOW = re.compile('随访|随诊')
-BOOKING = re.compile('预约|复诊|日程|哪一天|下次复查')
+APPOINTMENT = re.compile('预约|复诊|下次复查|挂号|(?:医院|门诊)的?号|就诊时间|约到号')
+BOOKING = re.compile(APPOINTMENT.pattern + '|日程|哪一天')
 PATH = re.compile('旅程|推荐|个人随访安排|当前阶段计划|随访计划|随访契约|下[一]?[次回趟].{0,4}随[访诊]|下次安排|安排|计划|随[访诊].{0,5}(哪天|时间|日期|几号|什么时候)')
-REPLY = re.compile('回复|反馈|回了|回我|回过|怎么说|说了什么|答复|回应|回信|回执|医生.{0,3}回没')
+REPLY = re.compile('回复|反馈|回了|回我|回过|怎么说|说了什么|答复|回应|回信|回执|回音|回话|回消息|'
+                   '(?:医生|医师|大夫|护士|团队).{0,12}(?:回没|留言|写[了的]|说[的了]|交代|怎么回|咋说|说啥)')
 REPORT = re.compile('报告|原件|附件|化验单|检查单|检验单|片子|报告单|拍的片')
-STATUS = re.compile('交上|提交|收到|已阅|看了|看到|看过|转交|上传|进度|交了|交过|交没|收没|交给|收着|查收|传成功|传上|发过去|交成功|传过去')
+STATUS = re.compile('交上|提交|收到|已阅|看了|看到|看过|转交|上传|进度|交了|交过|交没|收没|交给|收着|查收|'
+                    '传成功|传上|发过去|交成功|传过去|收妥|收件|签收|交付')
 INSTRUCTIONS = re.compile('要带|需要带|带哪些|准备|如何上传|怎么上传|注意事项|如何提交|怎么提交|要提交什么|需要.{0,4}材料|哪些报告|'
                           '(?:还要|需要|要不要|要再|需不需要).{0,4}(?:补充|带|发|传|交|原件|报告)|如何补|怎么补|补哪些')
 PAST_FORM = re.compile('选了什么|填了什么|怎么(?:填[写答]?|写|选)的|上次.{0,12}(?:作答|答了|选择|填了|选了)|'
                        '我.{0,4}(?:上次|之前)的答案|(?:回执|问卷|随访表|量表).{0,30}(?:答案|勾选|作答|选了|选的|填了什么)')
 EDITION = re.compile('第几版|哪个版|哪一?版|什么版本|什么版号')
 RECEIPT = re.compile(r'回执\s*(?:编号|号码?|单号)?\s*[#＃第:：是为]?\s*(\d+)\s*号?')
+MORE_RECEIPT = re.compile(r'(?:和|与|以及|、|，|,)\s*(?:回执\s*(?:编号|号码?|单号)?)?\s*'
+                          r'[#＃第:：]?\s*(\d+)(?!\d|\s*[年月日天次份页./-])\s*号?')
 LATEST = re.compile('最近一次|上一?次|最新|最后一次')
 OUTSTANDING = re.compile('还?(?:要|需要?|得)(?:做|填|交|提交)什么|(?:待交|待填写|待提交|没交|未交|未完成).{0,4}(?:任务|问卷|随访表)|'
                          '(?:任务|问卷|随访表).{0,4}(?:没交|没提交|没填|没做|没完成|未交|待交|待提交|未提交|未完成)')
@@ -48,6 +54,24 @@ def receipt_number(q):
     if len(ids) != 1 or len(next(iter(ids))) > 18:
         return -1
     return int(next(iter(ids)))
+
+
+def receipt_list(q):
+    """并列回执共享后面的问法。保留每个编号原有的日期、类型和标题约束。"""
+    first=RECEIPT.search(q)
+    if not first or '《' in q[:first.end()] and q[:first.end()].rfind('《')>q[:first.end()].rfind('》'):
+        return []
+    end=first.end()
+    codes=[first[1]]
+    while True:
+        match=MORE_RECEIPT.match(q,end)
+        if not match:
+            break
+        codes.append(match[1])
+        end=match.end()
+    if len(codes)==1 or RECEIPT.search(q,end):
+        return []
+    return [(code,q[:first.start()]+'回执 '+code+' '+q[end:]) for code in dict.fromkeys(codes)]
 
 
 def match_progress(c, eid, q, *, doctor=False):
@@ -189,7 +213,7 @@ def patient_readings(s, eid, question):
     return '\n'.join(parts)
 
 
-def patient_answer(s, eid, question, choices=None):
+def patient_answer(s, eid, question, choices=None, *, reply_only=False, status_only=False):
     """回执、预约、已公开文字不经模型改写。"""
     s.patient()
     s.enrollment(eid)
@@ -197,6 +221,19 @@ def patient_answer(s, eid, question, choices=None):
         choices = []
     if re.search('找医生|转人工|想.{0,4}提交给医生|怎么.{0,4}转交', question):
         return '在下方输入问题，点“提交给医生”，核对问题和附件后确认提交。'
+    group=receipt_list(question)
+    if group:
+        if len(group)>5:
+            return '请分开查询，每次最多核对五张回执。'
+        lines=[]
+        for code,query in group:
+            result=patient_answer(s,eid,query,choices,reply_only=reply_only,status_only=status_only)
+            label='回执 '+code
+            if result and label in result:
+                lines.append(result)
+            else:
+                lines.append(label+'　'+(result or '未查到可公开的记录。'))
+        return '\n\n'.join(lines)
     if re.search('当时|上次|发给我|之前|派发|收到的|回执', question) and EDITION.search(question):
         return patient_history(s.db, eid, question, choices, editions=True)
     if PAST_FORM.search(question) and (not REPORT.search(question) or re.search('问卷|量表|随访表', question)):
@@ -226,7 +263,7 @@ def patient_answer(s, eid, question, choices=None):
     if not reply and INSTRUCTIONS.search(question) and not check_status:
         return None
     plan = PATH.search(question) and not re.search('方案|原文|通用|旅程|推荐|契约', question)
-    booking = re.search('预约|复诊|下次复查', question)
+    booking = APPOINTMENT.search(question)
     if not (reply or report or status or plan or booking or re.search('内部备注|内部记录|未公开', question)):
         return None
     data, date, ambiguous = match_progress(s.db, eid, question)
@@ -234,7 +271,7 @@ def patient_answer(s, eid, question, choices=None):
     if ambiguous:
         receipt_options(data['statuses'], choices, '报告收到了吗？医生回复了吗？' if report else '医生回复了吗？')
         parts.append('您想查哪一份？请发送对应的回执号，例如“回执 ' + str(data['statuses'][0]['receipt']) + '”。')
-    if status or report or ambiguous or RECEIPT.fullmatch(question.strip(' 。！？?')):
+    if ambiguous or (not reply_only and (status_only or status or report or RECEIPT.fullmatch(question.strip(' 。！？?')))):
         records = data['statuses']
         label = '报告' if report else '提交'
         for x in records[:5]:
@@ -244,7 +281,7 @@ def patient_answer(s, eid, question, choices=None):
             parts.append('未查到' + (date + ' 的' if date else '') + label + '记录。')
         if report and records:
             parts.append('报告尚未解析，请联系医生核对原件。')
-    if reply and not ambiguous:
+    if reply and not ambiguous and not status_only:
         prefix = len(data['statuses']) > 1 or RECEIPT.search(question)
         parts.append('医生回复\n' + '\n'.join((f"回执 {x['receipt']}　" if prefix else '') + x['content']
                                      for x in data['replies'][:5]) if data['replies']
@@ -376,7 +413,7 @@ def journey(c, eid, question, *, for_context=False):
     return result
 
 
-def inventory(s, e, q, trace, tools):
+def inventory(s, e, q, trace, tools, *, verify=()):
     if s.doctor and concepts.REVIEW_DUE.matches(q):
         eid = e['id'] if e else None
         facts = trace.run('get_patient_profile' if eid else 'review_due',
@@ -392,16 +429,18 @@ def inventory(s, e, q, trace, tools):
             return {}
         return project_list(s)
     eid, c = e['id'], s.db
-    direct = SURVEY.search(q) or PAST_FORM.search(q) or 'get_record_entry' in tools
+    direct = not verify and (SURVEY.search(q) or PAST_FORM.search(q) or 'get_record_entry' in tools)
     if (REPORT.search(q) or REPLY.search(q)) and not (re.search('问卷|量表|选项|题目', q) or PAST_FORM.search(q)):
         direct = False
     archive = re.search('档案|文档|原始资料|记录来源', q)
     dispatch_query = direct and re.search('派发|下发|发给|发放|发送|分发', q)
-    counts = re.search('待办|待处理|待交|待提交|未交|未处理|任务|完成|打卡|逾期|终止', q)
+    counts = '待处理与待交' in verify or re.search('待办|待处理|待交|待提交|未交|未处理|任务|完成|打卡|逾期|终止', q)
     wants_task = bool(counts or (TASKS.search(q) and not re.search('文章|文献|问卷|阶段目标|方案原文', q)))
-    wants_journey = s.doctor and (PATH.search(q) or 'get_patient_journey' in tools)
+    wants_journey = s.doctor and ('个人安排' in verify or PATH.search(q) or 'get_patient_journey' in tools)
     review = s.doctor and re.search('病程|变化|转交|患者问题|原始资料|医生记录|随访记录|医生确认|个案摘要|未解决|未处理|最近情况|近期情况|待处理|起草|草拟|上次以来|患者.{0,5}问了|上次记录|最近的记录|患者近况|病史|病情摘要', q)
-    monitor = s.doctor and re.search('监测|自测|测量|数值|指标|趋势|血糖|血压|体重', q)
+    review = review or (s.doctor and case_review.NOTE.search(q))
+    monitor = s.doctor and (case_review.READING.search(q) or case_review.MISSING.search(q)
+                            or re.search('数值|指标|趋势',q))
     wants_stage = s.doctor and (review or '阶段' in q)
     wants_profile = (review or monitor or direct or archive or wants_task or wants_journey or wants_stage or 'get_patient_profile' in tools or
                      re.search('观测|测评|指标|血压|血糖|体重|报告|作业|入组日', q))
@@ -444,19 +483,20 @@ def inventory(s, e, q, trace, tools):
             receipts, ambiguous = None, False
             if REPLY.search(q) or REPORT.search(q) or RECEIPT.search(q):
                 scope, date, ambiguous = match_progress(c, eid, q, doctor=s.doctor)
-                if date or REPORT.search(q) or '回执' in q:
+                if date or REPORT.search(q) or '回执' in q or ('医生记录' in verify and '公开回复' in verify):
                     receipts = {x['receipt'] for x in scope['statuses']}
             data = course.overview(s, eid, plans(c, eid), receipts=receipts, for_context=True)
             if ambiguous:
                 data['feedback'] = []
-            result.update(course.model_facts(data, monitor_only=bool(monitor and not review)))
+            result.update(course.model_facts(data, monitor_only=bool(monitor and not review),
+                                             full_notes='医生记录' in verify))
             if receipts is not None and not wants_task:
                 # 指定哪份作答或资料时不附上其他尚未提交任务的标题，避免把筛选后的条数当成总数。
                 result.pop('患者待提交数', None)
                 result.pop('患者待提交任务', None)
                 result.pop('医生待处理数', None)
         if ((s.bound_member is not None and re.search('随访|安排|计划', q)) or
-                ((s.doctor or s.bound_member is not None) and (REPLY.search(q) or REPORT.search(q) or STATUS.search(q)))):
+                ((s.doctor or s.bound_member is not None) and ('公开回复' in verify or REPLY.search(q) or REPORT.search(q) or STATUS.search(q)))):
             progress, _, ambiguous = match_progress(c, eid, q, doctor=s.doctor)
             if not s.doctor:
                 result['个人随访安排'] = progress['plans'] or '未查到已登记的个人随访安排'

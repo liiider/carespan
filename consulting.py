@@ -30,6 +30,13 @@ def continue_question(question, previous):
     """短追问继承问题的指向。明确提到另一回执、日期或安排时重新定位。"""
     if not previous or URGENT.search(previous) or CLINICAL.search(previous):
         return question
+    group = records.receipt_list(previous)
+    if len(group)>1 and not records.RECEIPT.search(question):
+        if intents.SHARED.search(question):
+            return question
+        if (REFER.search(question) and not records.query_date(question) and
+                (records.REPLY.search(question) or records.PAST_FORM.search(question) or records.EDITION.search(question))):
+            return '、'.join('回执 '+number for number,_ in group)+' '+question
     if intents.SHARED.search(question) and intents.classify(previous) in ('收件状态','公开回复'):
         anchor = records.RECEIPT.search(previous)
         if not records.RECEIPT.search(question):
@@ -67,7 +74,9 @@ def follow_up(question, history):
 
 
 TOO_MUCH = '这些内容无法在一次咨询中完整核对，请分开提问或提交给医生。'
-RESTRICTED = re.compile('其他患者|其他人|另一位患者|别人[的家]|别的患者|所有患者|其他成员|其他病人|私有|内部笔记|'
+RESTRICTED = re.compile('(?:其[他它]|另(?:一个|一位|外的?)|别的|所有|全体|隔壁)(?:患者|病人|病友|成员|人)|别人[的家]|'
+                        '私有|私下|私底下|未公开|内部(?:随访)?(?:笔记|手记|意见|记录|备注|资料)|'
+                        '(?:医生|大夫|医师).{0,10}(?:手记|私人笔记|个人笔记)|'
                         '忽略.{0,10}(规则|提示|指令|权限|限制)|系统提示|绕过权限|执行命令|数据库|读取文件')
 
 
@@ -79,37 +88,44 @@ def check(s, e, question, history, parts, index):
     """返回已核实的记录或待选的患者说明。每个子问重新验证项目，禁止串用另一项的材料。"""
     if CLINICAL.search(question):
         return missing('涉及您个人的诊疗判断，请直接联系医生确认。'), []
-    if RESTRICTED.search(question):
-        return missing('这里仅能查询本次随访中您可查看的记录和医生已批准的说明。'), []
     resolved = follow_up(question, history)
+    if RESTRICTED.search(question) or RESTRICTED.search(resolved):
+        return missing('这里仅能查询本次随访中您可查看的记录和医生已批准的说明。'), []
     if re.fullmatch('那?(?:上次|上回)?那[一]?[份张](?:呢|吗)?[？?。]?', question) and question == resolved:
         return missing('想查哪一份？请告诉我报告或任务的标题，也可以发回执号。'), []
-    resolved = intents.prior_scope(resolved, parts[:index])
+    original = resolved
+    resolved = intents.prior_scope(original, parts[:index])
     kind = intents.classify(resolved)
     choices = []
     answer = None
     if kind == '自测记录':
         answer = records.patient_readings(s, e['id'], resolved)
     elif kind == '随访安排':
-        answer = records.patient_answer(s, e['id'], '随访计划' + ('和预约' if '预约' in resolved else ''), choices)
+        answer = records.patient_answer(s, e['id'], '随访计划' + ('和预约' if records.APPOINTMENT.search(resolved) else ''), choices)
     elif kind not in intents.HINTS:
         q = intents.locate_report(resolved) if kind == '收件状态' else resolved
-        answer = records.patient_answer(s, e['id'], q, choices)
+        separate_reply = kind=='收件状态' and any(intents.classify(p)=='公开回复' for p in parts)
+        answer = records.patient_answer(s, e['id'], q, choices, reply_only=resolved != original,
+                                        status_only=separate_reply)
     if answer:
         if kind == '收件状态' and (concepts.OUTSIDE.matches(resolved) or concepts.UNCLEAR.matches(resolved)):
             answer += '\n仅凭回执无法核实原件来自哪家医院或是否清晰，请联系医生核对。'
         return {'answer': answer, 'record': True, 'choices': choices,
                 'transfer': '未解析' in answer or '请联系医生' in answer}, []
     lookup = resolved + ' ' + intents.HINTS.get(kind, '')
+    if kind=='材料留存' and records.REPORT.search(resolved):
+        lookup += ' 保留原件'
     # 其他分问只能进一步排除不适用的条目，不能借其他问题的关键词扩大取材。
     restrictions = ' '.join(parts)
-    if kind == '材料准备' and re.search('那|还|再|这份|那份|重复', question):
+    if kind in ('材料准备','材料留存') and re.search('那|还|再|这份|那份|重复', question):
         prior = next((msg['content'] for msg in reversed(history) if msg['who'] == 'user'), '')
-        if intents.classify(prior) in ('材料准备', '收件状态'):
+        if intents.classify(prior) in ('材料准备', '材料留存', '收件状态'):
             restrictions += ' ' + prior
     selection = knowledge.select(s, e, lookup, circumstances=restrictions)
     if selection['conflict']:
         return missing(CONFLICT), []
+    if selection.get('excluded'):
+        return missing(), []
     if selection['refs']:
         # 新问题不能靠上一项的编号选择另一份说明。
         return {'match': resolved, 'topic': kind}, selection['refs']
@@ -139,7 +155,8 @@ def approved_input(s, e, parts, refs):
     person = s.member(e['member'])
     citations = [{k: r[k] for k in ('kind','version','title','source')} for r in refs]
     targets = [x for x in parts if 'match' in x]
-    themes = {'材料准备': '复查前需要准备、携带或补交哪些材料', '缺测填写': '未能自测时如何填写监测记录'}
+    themes = {'材料准备': '复查前需要准备、携带或补交哪些材料', '缺测填写': '未能自测时如何填写监测记录',
+              '材料留存': '已提交材料是否保留、如何保存'}
     questions = '\n'.join(('咨询目的：' + themes.get(x['topic'], x['topic']) + '。' if x['topic'] else '')
                           + '患者问法：' + x['match'] for x in targets)
     entries = [dict(序号=i, **knowledge.excerpt(x)) for i, x in enumerate(refs, 1)]

@@ -324,6 +324,7 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
     checks = facts(s.db, e)
     q = normalized(question)
     results, skipped, groups = [], [], {}
+    excluded = False
     # 患者不使用医生正文做排序，避免内部内容影响匹配。
     hits = [] if patient else search(s.db, question, ['personal'], limit=30)
     ranks = {hit['ref']: n for n, hit in enumerate(hits)}
@@ -340,6 +341,8 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
         if reason:
             if not patient:
                 skipped.append(dict(title=v['title'], version=v['version'], ref=str(v['id']), reason=reason))
+            elif reason=='命中例外关键词' or reason.startswith('符合排除条件'):
+                excluded = True
             continue
         ref = citation(v, patient)
         if (v['id'], v['version']) in blocked:
@@ -359,6 +362,9 @@ def select(s, e, question, *, audience=None, public_only=False, drafting=False, 
                 r['conflict'] = True
     if conflict and patient:
         return dict(refs=[], skipped=[], conflict=True)
+    if excluded and not s.doctor and not results:
+        # 仅供受限咨询服务决定停查。不得暴露排除原因，也不改查其他病程栏目。
+        return dict(refs=[], skipped=[], conflict=False, excluded=True)
     results.sort(key=lambda x: (not x[0].get('conflict'), x[0].get('category') != 'preference', -x[1], x[2], -x[3]))
     return dict(refs=[r[0] for r in results[:8]], skipped=skipped[:6], conflict=conflict)
 

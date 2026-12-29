@@ -221,7 +221,8 @@ def describe_change(x):
     def point(item):
         source = '档案 ' + str(item['document']) if item.get('document') else '回执 ' + str(item['todo'])
         result = '未测 · ' + item['missing'][:80] if item['value'] is None else (str(item['value'])[:80] + ' ' + x['unit']).strip()
-        return f"{item['observed'][:16]} {result}（{item['category']} · {source}）"
+        revision = f" · 已订正 v{item['version']}" if item.get('version',1)>1 else ''
+        return f"{item['observed'][:16]} {result}（{item['category']}{revision} · {source}）"
     return x['label'] + '　' + (point(x['previous']) + ' → ' if x.get('previous') else '') + point(x['current'])
 
 
@@ -342,7 +343,7 @@ def overview(s, eid, plans, focus=None, *, docs=None, receipts=None, for_context
                 count=len(items), open_count=open_count)
 
 
-def model_facts(data, *, monitor_only=False):
+def model_facts(data, *, monitor_only=False, full_notes=False):
     """只取可核实的片段和来源指针。原件、内部备注、未确认候选和被修正的旧值不进生成上下文。"""
     def item(x):
         fact = {'回执': x['todo'], '登记时间': x['created'], '事项': x['title'], '处理状态': x['state']}
@@ -375,7 +376,8 @@ def model_facts(data, *, monitor_only=False):
     result['未解决事项'] = [item(x) for x in data['open'] if x != data['focus']][:5]
     result['随访记录'] = [{'档案': x['id'], '回执': x['todo'], '版本': x['version'], '发生时间': x['occurred'] or '待补充',
                      '登记时间': x['created'], '依据档案': x['source_document'], '核对依据': x['basis'],
-                     '来源': x['category'] or '旧记录待核对', '原文': x['content'][:1500]} for x in data['notes'][:5]]
+                     '来源': x['category'] or '旧记录待核对', '原文': x['content'] if full_notes else x['content'][:1500]}
+                    for x in data['notes'][:5]]
     primary = data['focus'] or next(iter(data['recent']), {})
     own = [x for x in data['reports'] if x['todo'] == primary.get('todo')]
     result['本次报告份数'] = len(own)
