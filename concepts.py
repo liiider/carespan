@@ -60,3 +60,17 @@ def excluded(word, q):
         if word in aliases and any(x in q for x in aliases):
             return True
     return False
+
+
+REVIEW_DUE = Concept('到期复查核对', ('到期未复查', '到期还没复查', '复查到期', '逾期未复查', '复查逾期',
+                                '过期未复查', '过了复查日期', '应复查未复查'),
+                     '在管且到期的复查安排，沿其派发任务逐一核对报告原件与确认记录',
+                     '不含已取消、已结案、其他任务的材料。缺证据不能认定患者未复查',
+                     '随访安排、任务、转发标记、同一回执的联系登记、原件与医生确认')
+
+# 标记负责查询的服务端实现，供检查业务口径。模型没有选择函数或访问数据库的权限。
+QUERIES = ((PLAN, 'inbox.plans'), (RECEIPT, 'inbox.public_progress'),
+           (MEASUREMENT, 'records.patient_readings'), (MISSED, 'knowledge.facts'),
+           (MATERIAL, 'knowledge.select'), (UNCLEAR, 'knowledge.match_reason'),
+           (OUTSIDE, 'knowledge.match_reason'), (REPEAT, 'knowledge.select'),
+           (REVIEW_DUE, 'workload.review_due'))

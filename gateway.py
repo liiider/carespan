@@ -61,6 +61,14 @@ def layout(cfg, *, drafting, facts, question=''):
 def local_sections(data, question=''):
     facts = data.get('系统记录', {})
     pending = [f'{k} {facts[k]} 项' for k in COUNTS if k in facts]
+    if '到期复查核对' in facts:
+        review = facts['到期复查核对']
+        pending.extend([f"截至 {review['截止']}，到期安排 {review['到期安排']} 项，到期待核对 {review['到期待核对']} 项。",
+                        review['口径']])
+        for row in review.get('依据', ()):
+            pending.append(' · '.join(f'{k} {v}' for k, v in row.items()))
+        if '依据' in review and review['到期安排'] > len(review['依据']):
+            pending.append('仅列出最早到期的 20 项，请到工作台核对其余安排。')
     if '今日应发数' in facts:
         pending += [f"待反馈 {facts['待反馈数']} 项，需跟进 {facts['应跟进数']} 项。",
                     f"今日应发 {facts['今日应发数']} 项。待交任务中，已转发未逾期 {facts['已转发待交数']} 项，"
@@ -160,6 +168,10 @@ def answer(messages, emit, cfg, *, allow_records=False):
     records = data.get('参考摘录')
     originals = [x for x in records if x.get('类别') == '原文参考'] if isinstance(records,list) else []
     status = {}
+    if allow_records and '到期复查核对' in data.get('系统记录', {}) and not originals:
+        body = '\n'.join(local_sections(data, question)['待处理'])
+        emit(body)
+        return body, {'boundary': '按记录整理', 'channel': 'records'}
     if not cloud(cfg):
         if originals and allow_records:
             highlights, status, reason = grounding.focus(question, originals, cfg)

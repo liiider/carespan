@@ -97,3 +97,48 @@ def summary(s, eid=None):
                  ON f.eid=e.id AND f.member=e.member WHERE f.state='待发起' AND f.due<=?
                  AND e.state='在管' AND (? IS NULL OR f.eid=?)""", now[:10], eid, eid)
     return counts(items, tasks(c, now, eid=eid), due)
+
+
+def review_due(s, eid=None):
+    """核对到期安排。关联键必须完整，提交、收到原件与医生确认不能互相代替。"""
+    s.medical()
+    if eid is not None:
+        s.enrollment(eid)
+    today = stamp()[:10]
+    data = rows(s.db, """SELECT f.id,f.due,f.state,t.id AS task,t.submitted,t.terminated,b.id AS receipt,
+        EXISTS(SELECT 1 FROM task_link l WHERE l.eid=f.eid AND l.task=t.id AND l.member=f.member
+               AND l.forwarded_at IS NOT NULL) AS forwarded,
+        EXISTS(SELECT 1 FROM todo_action a WHERE a.todo=b.id AND a.eid=f.eid
+               AND a.kind='contact_log' AND instr(a.content,'微信')) AS wechat,
+        count(DISTINCT a.id) AS received,
+        count(DISTINCT CASE WHEN x.document IS NOT NULL THEN a.id END) AS verified
+        FROM followup_plan f JOIN enrollment e ON e.id=f.eid AND e.member=f.member AND e.state='在管'
+        LEFT JOIN task t ON t.eid=f.eid AND t.id=f.task AND f.state='已发起'
+        LEFT JOIN todo b ON b.eid=f.eid AND b.member=f.member AND b.task=t.id AND b.kind='submission'
+        LEFT JOIN document d ON d.eid=f.eid AND d.task=t.id AND d.kind='报告' AND t.submitted IS NOT NULL
+        LEFT JOIN attachment a ON a.eid=d.eid AND a.id=d.file
+        LEFT JOIN document_detail x ON x.eid=f.eid AND x.source_document=d.id AND x.category='医生确认'
+             AND NOT EXISTS(SELECT 1 FROM document_detail n WHERE n.eid=f.eid AND n.previous=x.document)
+        WHERE f.state IN ('待发起','已发起') AND f.due<=? AND (? IS NULL OR f.eid=?)
+          AND (instr(f.content,'复查') OR instr(f.content,'复检') OR instr(f.content,'复测报告'))
+        GROUP BY f.id ORDER BY f.due,f.id""", today, eid, eid)
+    pending = sum(not x['received'] or x['verified'] != x['received'] for x in data)
+    result = {'截止': today, '到期安排': len(data), '到期待核对': pending,
+              '口径': '按在管、未取消且明确写有复查、复检或复测报告的到期安排计。'
+                    '待核对包括未查到对应原件或原件未经逐份确认。缺少证据时，是否已复查未知。'}
+    if eid is None:
+        return result
+    result['依据'] = []
+    for x in data[:20]:
+        row = {'安排': x['id'], '到期日': x['due'],
+               '派发': ('已终止' if x['terminated'] else '已发起') if x['task'] else
+                       ('未发起' if x['state'] == '待发起' else '未知'),
+               '转发': '已标记' if x['forwarded'] else '未知',
+               '微信联系': '已登记' if x['wechat'] else '未知',
+               '提交': '已提交' if x['submitted'] else '未查到',
+               '对应资料': '已收到' if x['received'] else '未查到',
+               '医生核实': f"有确认记录 {x['verified']}/{x['received']} 份" if x['verified'] else '未知'}
+        if x['receipt']:
+            row['回执'] = x['receipt']
+        result['依据'].append(row)
+    return result

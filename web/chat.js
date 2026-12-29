@@ -41,6 +41,7 @@ const toolLabels = {
   search_knowledge_base: '搜索资料', get_knowledge_doc: '核对当前版本', outline: '查看目录',
   grep: '查找相关章节', read: '阅读原文', read_related: '核对关联内容', get_program_guideline: '核对方案',
   get_patient_profile: '核对个案', get_record_entry: '核对档案', get_patient_journey: '核对随访安排',
+  review_due: '核对到期复查',
   search_health_articles: '查询患教文章',
 }
 function toolCard(call) {

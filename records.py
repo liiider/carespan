@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import re
+import concepts
 import course
 import workload
 
@@ -181,7 +182,8 @@ def patient_readings(s, eid, question):
     for x in matches[:limit]:
         metric = x['metric']
         raw = '未测 · ' + x['missing'] if x['value'] is None else (str(x['value']) + ' ' + metric.get('unit', '')).strip()
-        parts.append(f"{x['observed']}　{metric['label']}　{raw}　回执 {x['receipt']}")
+        when = re.sub(':00$', '', x['observed']) if len(x['observed']) == 19 else x['observed']
+        parts.append(f"{when}　回执 {x['receipt']}\n{metric['label']}　{raw}")
     if count and len(matches) < limit:
         parts.append(f'在本次随访中仅查到以上 {len(matches)} 次填报。')
     return '\n'.join(parts)
@@ -375,6 +377,13 @@ def journey(c, eid, question, *, for_context=False):
 
 
 def inventory(s, e, q, trace, tools):
+    if s.doctor and concepts.REVIEW_DUE.matches(q):
+        eid = e['id'] if e else None
+        facts = trace.run('get_patient_profile' if eid else 'review_due',
+                          {'enrollment_id': eid} if eid else {'范围': '仅在管汇总'},
+                          lambda: workload.review_due(s, eid),
+                          lambda result: {k: result[k] for k in ('截止', '到期安排', '到期待核对', '口径')})
+        return {concepts.REVIEW_DUE.name: facts}
     if not e:
         if WORKLOAD.search(q):
             return workload.summary(s)
