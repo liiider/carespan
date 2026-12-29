@@ -1,4 +1,5 @@
 import { $, esc, get, options, post, toast } from './ui.js'
+import { rememberEdit } from './remember.js'
 import { bindKnowledge, knowledgeFields, reviewedValues } from './knowledge.js'
 
 // 仅在主动选择后使用本次改稿整理候选。不将个案表单与通用条目一起提交。
@@ -29,18 +30,19 @@ export function bindReuse(host, draft, { run, save, current, reload }) {
   area.innerHTML = log
   if (draft.stale) return () => {}
   area.insertAdjacentHTML('beforeend', `<div class="reuse-tools">
-    <div class="row"><span>本次修改</span><select aria-label="修改的用途">${options(choices)}</select>
+    <div class="row"><button class="btn small" type="button" data-remember>记住这次修改</button><select aria-label="修改的用途">${options(choices)}</select>
     <select aria-label="选择要修订的条目" hidden></select>
     <button type="button" class="btn small" hidden>核对通用内容</button></div>
     <small class="reuse-hint"></small><div class="reuse-preview"></div></div>`)
   const tools = $('.reuse-tools', area)
   const [mode, records] = tools.querySelectorAll('select')
-  const next = $('button', tools)
+  const next = $('button:not([data-remember])', tools)
+  const remember = $('[data-remember]', tools)
   const box = $('.reuse-preview', tools)
   const hint = $('.reuse-hint', tools)
   const first = draft.versions.at(-1)
   let meta, seq = 0
-  const clear = () => { seq++; box.replaceChildren() }
+  const clear = () => { seq++; box.replaceChildren(); remember.disabled=false }
   const refresh = () => {
     clear()
     tools.hidden = ['reply','plan'].every(k => $('[name="' + k + '"]', host).value.trim() === first[k])
@@ -51,6 +53,13 @@ export function bindReuse(host, draft, { run, save, current, reload }) {
     }
   }
   refresh()
+  remember.onclick = () => {
+    mode.value = ''
+    refresh()
+    const n = seq
+    rememberEdit({ run, save, reload, box, remember, refresh,
+      current: () => n === seq && area.isConnected && current() })
+  }
   records.onchange = clear
   mode.onchange = async () => {
     clear()

@@ -17,9 +17,9 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
+DIGITAL = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
            'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+OFFLINE = ('files', 'formats', 'reader', 'intents', 'wiki', 'memory', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
           'files': 'blank', 'wiki':'blank', 'formats': 'blank'}
@@ -113,7 +113,7 @@ def run(name, output, *, local=None):
             populate_year(path)
         provider = None if name == 'm1' or name in OFFLINE else {'model': 'qa-m0-mock'}
         if local:
-            assert name in ('files','reader','intents','wiki') and provider is None and local['provider'] == 'local'
+            assert name in ('files','reader','intents','wiki','memory') and provider is None and local['provider'] == 'local'
             model.save_settings(local, path, 'private')
         with app.make_server(path, 0, provider, legacy_qa=name not in ('m05', 'm1', 'loop', *DIGITAL)) as server:
             print(name, path.stem, flush=True)

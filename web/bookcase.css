@@ -138,3 +138,31 @@ a.wiki-name:hover { text-decoration:underline; }
   #wiki-search select { max-width:88px; }
   #wiki-search > * { padding-inline:8px; font-size:13px; }
 }
+
+.remember-card { min-width:0; margin:6px 0 12px; padding:16px; background:var(--surface-subtle); border-radius:var(--radius-md); }
+.remember-card h3 { font-size:16px; margin-bottom:3px; }
+.remember-card .wiki-fields { gap:10px; }
+.remember-card .wiki-fields input, .remember-card .wiki-fields select, .remember-card textarea { background:var(--paper); font-size:14px; }
+.remember-card .muted, .wiki-fields .muted, .reuse-preview > p { font-size:13px; line-height:1.6; }
+.remember-card .row button { font-size:14px; padding:8px 12px; }
+.remember-card .row .plain { color:var(--muted); }
+#review-inbox { display:grid; gap:12px; }
+#review-inbox .wiki-row small { margin-right:auto; }
+@media (max-width:600px) {
+  .remember-card { padding:12px; }
+  .remember-card .row button { min-height:42px; font-size:13px; padding-inline:10px; }
+  .remember-card .row .primary { flex:1 0 100%; }
+}
+
+.todo-assist .remember-card { scroll-margin-top:72px; }
+@media (min-width:701px) {
+  .remember-card { gap:10px; }
+  .remember-card header, .remember-card .wiki-fields { gap:8px; }
+  .remember-card header { display:flex; flex-wrap:wrap; align-items:baseline; }
+  .remember-card textarea { min-height:46px; }
+  .remember-card .wiki-fields .field { gap:4px; }
+  .remember-card .wiki-fields input, .remember-card .wiki-fields select { min-height:38px; padding-block:8px; }
+}
+
+.wiki-fields textarea { field-sizing:content; min-height:46px; max-height:14em; line-height:1.5; }
+.wiki-fields textarea[name="body"] { min-height:70px; }

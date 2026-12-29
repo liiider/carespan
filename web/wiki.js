@@ -1,35 +1,10 @@
-import { $, actions, area, badge, button, close, confirmAction, dialog, empty, esc, field, foot,
-  forms, get, modal, options, post, state, toast, values, later } from './ui.js'
+import { $, actions, badge, button, close, confirmAction, dialog, empty, esc, field, foot,
+  forms, get, modal, options, post, toast, values, later } from './ui.js'
+import { cardKinds, privateFields, reviewNote } from './private-card.js'
 import { filePath } from './file-links.js'
 
 const source = r => `<a class="link" href="#${esc(filePath(r.ref,r.page,r.version,r.section))}">${esc(r.filename || r.title)} · v${r.version} · 页区 ${r.page} · 第 ${r.paragraph} 段 ↗</a>`
-const choose = (label, name, choices, value) => `<label class="field"><span>${label}</span>
-  <select name="${name}">${options(choices,value)}</select></label>`
 let book, reload
-
-// 经验短卡、文件差异与外部修订共用仅本人审核表单，不接受患者授权字段。
-export function privateFields(v, meta, kinds = Object.entries(meta.kinds)) {
-  const conditions = Object.entries(meta.conditions)
-  const programs = state.home.programs.filter(p=>!p.archived).map(p=>[p.ref,p.title])
-  return `<div class="stack wiki-fields">
-    <div class="form-grid">${field('标题','title',v.title,'required maxlength="200"')}
-    ${choose('类别','kind',kinds,v.kind)}</div>
-    ${area('通用做法','body',v.body,'rows="3" required maxlength="6000"')}
-    <div class="form-grid">${field('适用情况','applies',v.applies,'required maxlength="400"')}
-      ${field('例外情况','exceptions',v.exceptions,'required maxlength="400"')}</div>
-    ${field('使用限制','limits',v.limits,'required maxlength="400"')}
-    <details class="knowledge-more" ${v.exceptions!=='无' && !v.exclude && (!v.unless || v.unless==='all')?'open':''}>
-      <summary>匹配词、排除条件与有效期</summary>
-      <div class="stack mt8"><div class="form-grid">${field('匹配词','keywords',v.keywords,'maxlength="300" placeholder="可留空，由系统从原文整理"')}
-         ${field('例外关键词','exclude',v.exclude,'maxlength="300" placeholder="如 外院、模糊"')}</div>
-        <div class="form-grid">${choose('适用条件','when',conditions,v.when)}
-         ${choose('排除条件','unless',conditions,v.unless)}</div>
-        <div class="form-grid">${choose('限定方案','program',[['','全部方案'],...programs],v.program)}
-         ${field('有效期至','expires',v.expires,'','date')}</div>
-        ${field('互斥主题','group',v.group,'maxlength="80"')}</div>
-    </details>
-  </div>`
-}
 
 function statement(record, heading) {
   return `<section><div>${heading}　${source(record)}</div>
@@ -78,7 +53,7 @@ function body(data, params, review) {
   return `<header class="book-head"><h1>${esc(name)}</h1><div class="actions">
     ${selected ? button('wiki-rename','修改主题名','btn small',`data-id="${selected.id}"`) : goBack}
     <a class="link" href="#knowledge/history">更新记录 ↗</a></div></header>
-    <div id="review-inbox"></div>
+    <div id="review-inbox">${data.proposals?.map(inboxRow).join('')||''}</div>
     <div class="wiki-layout ${review?'review':''}">${review?'':topics(data.topics,selected?.id)}
       <div class="stack wiki-main">${related}
         <form id="wiki-search"><input type="search" name="q" aria-label="搜索主题与原文" maxlength="160"
@@ -87,7 +62,7 @@ function body(data, params, review) {
           <button class="btn">查找</button></form>
         <p class="muted">${data.count} 条原文 · 采纳后仅本人使用。患者说明须另行批准。</p>
         ${data.warnings.map(x=>`<p class="book-gap">${esc(x.title)}　${esc(x.warning)}</p>`).join('')}
-        ${lines||empty(params.q?'没有匹配的原文':review?'没有待核对的资料':'暂无主题，上传笔记或文献后会按原文整理')}
+        ${lines||empty(params.q?'没有匹配的原文':review?data.proposals?.length?'没有待核对的文件':'没有待核对的资料':'暂无主题，上传笔记或文献后会按原文整理')}
         ${paging}</div>
     </div>`
 }
@@ -101,7 +76,9 @@ export async function wikiView(type, id, current, frame, nav) {
     if (!current()) return
     const token = ++run
     Object.assign(params, changes)
-    const data = await get('wiki',params)
+    const [data, queue] = await Promise.all([get('wiki',params),
+      review && !params.ref ? get('proposals') : null])
+    data.proposals = queue?.items
     if (!current() || token!==run) return
     if (!data.changes.length && data.offset && data.offset>=data.count) return reload({offset:0})
     book=data
@@ -159,4 +136,36 @@ for (const action of ['reject','disable']) actions['wiki-'+action] = b => {
       await post('wiki-review',{...request, action})
       await reload()
     },disable?'确认停用':'确认拒绝')
+}
+
+function inboxRow(x) {
+  const id = `data-id="${x.id}"`
+  return `<article class="wiki-row card stack" data-proposal="${x.id}">
+    <header class="row">${badge(x.kind)}<h3>${esc(x.fields.title || '待清理的建议')}</h3></header>
+    <p class="prose">${esc(x.blocked || x.fields.body)}</p>
+    <footer class="row"><small>${esc(x.label)} · ${esc(x.created.slice(0,10))}</small>
+      ${button('proposal-reject','拒绝','btn small',id)}
+      ${x.blocked?'':button('proposal-open','继续审核','btn small primary',id)}</footer></article>`
+}
+const pending = b => book.proposals.find(x=>x.id===Number(b.dataset.id))
+actions['proposal-open'] = b => {
+  const p = pending(b)
+  modal('核对改稿建议',`<form id="proposal-review" class="stack">
+    <p class="muted">依据 ${esc(p.label)} · 仅保存通用做法</p>
+    ${privateFields(p.fields,book,cardKinds(book))}${reviewNote}
+    ${foot('确认仅本人复用')}</form>`,'wide')
+  $('#proposal-review').request = payload(p)
+}
+forms['proposal-review'] = async f => {
+  await post('proposal-review',{...f.request, action:'adopt', reviewed:true, fields:values(f)})
+  close()
+  toast('已保存，仅本人使用')
+  await reload()
+}
+actions['proposal-reject'] = b => {
+  const request = payload(pending(b))
+  confirmAction('拒绝这份建议？','建议不再出现在待审核中，已保存的原文和回复不受影响。',async () => {
+    await post('proposal-review',{...request,action:'reject'})
+    await reload()
+  },'确认拒绝')
 }
