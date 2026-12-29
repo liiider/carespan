@@ -176,7 +176,7 @@ def issues(c, eid):
                     WHERE t.eid=? ORDER BY t.created DESC,t.id DESC""", eid)
 
 
-def overview(s, eid, plans, focus=None, *, docs=None):
+def overview(s, eid, plans, focus=None, *, docs=None, receipts=None, for_context=False):
     s.medical()
     s.enrollment(eid, False)
     c = s.db
@@ -187,6 +187,10 @@ def overview(s, eid, plans, focus=None, *, docs=None):
         if item['task_kind'] == 'monitor':
             item['response'] = []  # 数值及修正统一从 reading 取
             item['summary'] = '已提交监测记录'
+    # 指定回执必须在截取最近几条之前定位。医生待办总数仍按本次入组统计。
+    open_count = sum(x['state'] != '已办结' for x in items)
+    if receipts is not None:
+        items = [x for x in items if x['todo'] in receipts]
     chosen = None
     if focus is not None:
         chosen = found(next((x for x in items if x['todo'] == focus), None), '待办')
@@ -196,35 +200,54 @@ def overview(s, eid, plans, focus=None, *, docs=None):
     latest.sort(key=lambda x: (x['occurred'] or x['created'] or '', x['id']), reverse=True)
     notes = [d for d in latest if d['kind'] == '随访记录']
     reports = [d for d in latest if d['kind'] == '报告']
+    if receipts is not None:
+        allowed = {d['id'] for d in docs if d['todo'] in receipts}
+        notes = [d for d in notes if d['todo'] in receipts or d['source_document'] in allowed]
+        reports = [d for d in reports if d['id'] in allowed]
     feedback = rows(c, """SELECT a.id,a.todo,a.content,a.created,a.visible_to_patient,b.title
         FROM todo_action a JOIN todo b ON b.eid=a.eid AND b.id=a.todo
         WHERE a.eid=? AND a.kind='public_reply' AND (? IS NULL OR a.todo=?)
-        ORDER BY a.id DESC LIMIT 12""", eid, focus, focus)
+        ORDER BY a.id DESC""", eid, focus, focus)
+    if receipts is not None:
+        feedback = [x for x in feedback if x['todo'] in receipts]
+    if for_context:
+        feedback = [x for x in feedback if x['visible_to_patient']]
     outstanding = [x for x in items if x['state'] != '已办结']
     pending = rows(c, """SELECT id,title,due,kind FROM task WHERE eid=? AND submitted IS NULL
                     AND terminated IS NULL AND termination_reason IS NULL ORDER BY due,id""", eid)
     readings = series(c, eid)
+    if receipts is not None:
+        readings = [r for r in readings if r['todo'] in receipts]
+    primary = chosen or (items[0] if items else None)
+    if primary and (for_context or focus):
+        docs_in_focus = {x['id'] for x in docs if x['todo'] == primary['todo']}
+        notes.sort(key=lambda x: not (x['todo'] == primary['todo'] or x['source_document'] in docs_in_focus))
+        reports.sort(key=lambda x: x['todo'] != primary['todo'])
     missing = []
     for r in readings:
         if r['category'] == 'AI 提取待核对':
             missing.append(dict(text=r['label'] + '的提取结果待医生核对', document=r['document']))
         elif r['missing']:
-            missing.append(dict(text=r['observed'] + ' ' + r['label'] + '未测 · ' + r['missing'], document=r['document']))
+            missing.append(dict(text=r['observed'] + ' ' + r['label'] + '未测 · ' + r['missing'],
+                                document=r['document'], reading=r['id']))
+    reviewed = {x['source_document'] for x in notes}
     for report in reports:
         if not report['occurred']:
             missing.append(dict(text='报告日期待补充', document=report['id']))
-        if not any(x['source_document'] == report['id'] for x in notes):
+        if report['id'] not in reviewed:
             missing.append(dict(text='报告内容未解析，请核对原件', document=report['id']))
     for x in outstanding:
         if x['state'] == '待补充':
             comment = scalar(c, """SELECT content FROM todo_action WHERE todo=? AND eid=? AND kind='complete'
                                 ORDER BY id DESC LIMIT 1""", x['todo'], eid)
             missing.append(dict(text=(comment or '待补充') + ' · ' + (x['next_due'] or '') + ' 跟进', todo=x['todo']))
+    if primary and (for_context or focus):
+        missing.sort(key=lambda x: not (x.get('document') in docs_in_focus or x.get('todo') == primary['todo']))
     if not (items or notes or reports or readings):
         missing.append(dict(text='暂无可核对的个案记录'))
     # 比较本次和上次同题记录。不同题面不推断变化。
     comparisons = []
-    current = chosen or (items[0] if items else None)
+    current = primary
     if current and current['response']:
         prior = [x for x in items if x['todo'] < current['todo'] and x['task_kind'] == current['task_kind']
                  and x['title'] == current['title'] and x['revision'] == current['revision']]
@@ -236,9 +259,10 @@ def overview(s, eid, plans, focus=None, *, docs=None):
                 comparisons.append(dict(label=answer['label'], unit='',
                     previous=dict(value=value['answer'], observed=old['created'], todo=old['todo'], category='患者自述'),
                     current=dict(value=answer['answer'], observed=current['created'], todo=current['todo'], category='患者自述')))
-    return dict(focus=chosen, recent=items[:8], open=outstanding, pending=pending, notes=notes,
-                reports=reports, readings=readings, changes=changes(readings) + comparisons, feedback=feedback,
-                plans=plans, missing=missing, count=len(items))
+    return dict(focus=chosen, recent=items if for_context else items[:8], open=outstanding,
+                pending=pending, notes=notes, reports=reports, readings=readings, changes=changes(readings) + comparisons,
+                feedback=feedback if for_context else feedback[:12], plans=plans, missing=missing,
+                count=len(items), open_count=open_count)
 
 
 def model_facts(data, *, monitor_only=False):
@@ -255,7 +279,8 @@ def model_facts(data, *, monitor_only=False):
                 fact.update(原版计分=x['score'], 量表版本=x['revision'], 分级=x['band'], 提醒=x['alerts'])
         return fact
 
-    result = {'监测序列': [{'来源档案': r['document'], '版本': r['version'], '测量时间': r['observed'],
+    result = {'监测序列': [{'来源档案': r['document'], '回执': r['todo'], '记录编号': r['id'],
+            '版本': r['version'], '测量时间': r['observed'],
             '登记时间': r['created'], '字段': r['label'], '单位': r['unit'], '记录': r['value'],
             '来源': r['category'], '依据': r['basis'], '未测原因': r['missing']}
             for r in data['readings'] if r['category'] != 'AI 提取待核对'][:24],
@@ -265,18 +290,23 @@ def model_facts(data, *, monitor_only=False):
     if data['focus']:
         result['本次待办'] = item(data['focus'])
     result['近期病程'] = [item(x) for x in data['recent'] if x != data['focus']][:6]
-    result['医生待处理数'] = len(data['open'])
+    result['医生待处理数'] = data['open_count']
     result['患者待提交数'] = len(data['pending'])
     result['患者待提交任务'] = data['pending'][:10]
     result['未解决事项'] = [item(x) for x in data['open'] if x != data['focus']][:5]
     result['随访记录'] = [{'档案': x['id'], '版本': x['version'], '发生时间': x['occurred'] or '待补充',
                      '登记时间': x['created'], '依据档案': x['source_document'], '核对依据': x['basis'],
                      '来源': x['category'] or '旧记录待核对', '原文': x['content'][:1500]} for x in data['notes'][:5]]
-    reports = sorted(data['reports'], key=lambda x: bool(data['focus'] and x['todo'] == data['focus']['todo']), reverse=True)
+    primary = data['focus'] or next(iter(data['recent']), {})
+    own = [x for x in data['reports'] if x['todo'] == primary.get('todo')]
+    result['本次报告份数'] = len(own)
+    reports = own + [x for x in data['reports'] if x['todo'] != primary.get('todo')][:max(0, 10 - len(own))]
+    reviewed = {x['source_document']: x['id'] for x in reversed(data['notes']) if x['source_document']}
     result['原始资料'] = [{'档案': x['id'], '回执': x['todo'], '报告日期': x['occurred'] or '待补充',
-                     '收到时间': x['created'], '状态': '已收到，内容未解析'} for x in reports[:10]]
+                     '收到时间': x['created'], '状态': '已收到，内容未解析',
+                     '医生关联记录': reviewed.get(x['id'])} for x in reports]
     result['对应反馈'] = [{'回执': x['todo'], '反馈编号': x['id'], '登记时间': x['created'],
                      '已公开': bool(x['visible_to_patient']), '医生回复': x['content'][:1000]}
-                     for x in data['feedback'][:6]]
+                     for x in data['feedback'] if x['visible_to_patient']][:6]
     result['个人随访安排'] = data['plans'] or '未查到已登记的个人随访安排'
     return result

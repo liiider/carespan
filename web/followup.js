@@ -1,6 +1,6 @@
 import {
   $, actions, area, badge, button, close, confirmAction, esc, field, foot, forms, get, icon, modal,
-  options, post, state, toast, values,
+  options, post, state, toast, url, values,
 } from './ui.js'
 
 export function launch(eid = '', plan = '') {
@@ -12,6 +12,49 @@ const expiry = date => {
   const start = new Date((date > state.today ? date : state.today) + 'T00:00:00Z')
   start.setUTCDate(start.getUTCDate() + 2)
   return start.toISOString().slice(0, 10) + 'T23:59'
+}
+
+// 只在需要原件时读取本次入组的转交材料。切换收件人会立刻清空旧结果。
+const reportHint = '<aside class="received-reports" aria-live="polite" hidden></aside>'
+async function checkReports(f, eid) {
+  const pane = $('.received-reports', f)
+  const submit = $('[type=submit]', f)
+  const ticket = {}
+  f.reportTicket = ticket
+  f.reportTarget = eid
+  f.latestReport = undefined
+  pane.hidden = !eid
+  pane.replaceChildren()
+  submit.disabled = !!eid
+  if (!eid) return
+  pane.textContent = '正在核对本次入组已收的报告…'
+  try {
+    const result = await get('received-reports', { eid })
+    if (!f.isConnected || f.reportTicket !== ticket) return
+    f.latestReport = result.latest
+    pane.hidden = !result.count
+    pane.innerHTML = result.count ? `<b>患者已主动交过 ${result.count} 份报告</b>
+      <p>先核对${result.count > result.files.length ? '最近三份' : ''}原件，避免重复催交。</p>
+      ${result.files.map(x => `<a href="${url('attachment', { id: x.file, preview: 1 })}" target="_blank" rel="noopener">
+        ${esc(x.name)} ↗<small>回执 ${x.receipt} · ${x.created.slice(0, 10)} 收到 · ${x.occurred ? '报告日期 ' + esc(x.occurred) : '报告日期待补充'}</small></a>`).join('')}` : ''
+    submit.disabled = false
+  } catch {
+    if (!f.isConnected || f.reportTicket !== ticket) return
+    pane.innerHTML = '暂时无法核对已收材料。<button type="button" class="plain">重新核对</button>'
+    $('button', pane).onclick = () => checkReports(f, eid)
+  }
+}
+
+async function sendTask(f, endpoint, params) {
+  try {
+    await issued(await post(endpoint, { ...params, reviewed_report: f.latestReport }))
+  } catch (err) {
+    if (f.reportTarget && err.status === 409 && f.isConnected) {
+      await checkReports(f, f.reportTarget)
+      $('.received-reports', f).scrollIntoView({ block: 'nearest' })
+    }
+    throw err
+  }
 }
 
 actions['start-followup'] = async b => {
@@ -34,6 +77,7 @@ actions['start-followup'] = async b => {
     <div id="content-fields" class="stack"></div>
     <label id="upload-toggle" class="check-line"><input name="allow_upload" type="checkbox">同时要求上传报告</label>
     ${field('材料提示', 'upload_hint', '', 'maxlength="240" placeholder="需要提交的材料"')}
+    ${reportHint}
     ${foot('生成随访链接')}</form>`)
   const f = $('#create-followup')
   const inputs = f.elements
@@ -56,12 +100,13 @@ actions['start-followup'] = async b => {
       if (target.isConnected) target.textContent = e.message
     }
   }
-  inputs.eid.onchange = monitor
   const hint = () => {
     const report = inputs.kind.value === 'report'
     $('#upload-toggle').hidden = report
     inputs.upload_hint.closest('label').hidden = !report && !inputs.allow_upload.checked
+    checkReports(f, report || inputs.allow_upload.checked ? inputs.eid.value : '')
   }
+  inputs.eid.onchange = () => { monitor(); hint() }
   function change() {
     const k = inputs.kind.value
     const matches = library.filter(x => x.kind === k && ['已发布', '启用'].includes(x.state))
@@ -108,9 +153,8 @@ forms['create-followup'] = async f => {
   }
   if (d.version) [d.ref, d.ver] = d.version.split(':')
   if (d.choices) d.options = d.choices.split('\n').map(x => x.trim()).filter(Boolean)
-  const result = await post('followup-create', { ...d, confirmed: true, eid: f.elements.eid.value,
+  await sendTask(f, 'followup-create', { ...d, confirmed: true, eid: f.elements.eid.value,
     allow_upload: f.elements.allow_upload.checked, plan: f.dataset.plan || undefined })
-  await issued(result)
 }
 
 async function issued(item) {
@@ -162,7 +206,7 @@ export function manage(t, active) {
     ${valid && !link.forwarded_at && active ? button('manual-forward', '标记已转发', 'btn', `data-id="${link.id}"`) + '<span id="link-state"></span>' : ''}
     ${valid && active ? button('revoke-followup', '撤销链接', 'btn danger', `data-id="${link.id}"`) : ''}
     ${active ? button('renew-followup', t.submitted ? '发起补交' : link ? '重发链接' : '生成链接', 'btn primary',
-      `data-task="${t.id}" data-due="${t.due}" data-sent="${t.submitted ? 1 : 0}"`) : ''}</div>`
+      `data-task="${t.id}" data-due="${t.due}" data-sent="${t.submitted ? 1 : 0}" data-eid="${t.eid}" data-upload="${t.allow_upload ? 1 : 0}"`) : ''}</div>`
 }
 
 actions['close-case-link'] = b => {
@@ -177,18 +221,23 @@ actions['revoke-followup'] = b => confirmAction('撤销链接？', '撤销后无
 }, '确认撤销')
 
 actions['renew-followup'] = b => {
-  const { task, due, sent } = b.dataset
+  const { task, due, sent, eid, upload } = b.dataset
   const supplement = sent === '1'
   modal(supplement ? '发起补交' : '签发新链接', `<form class="stack" id="renew-followup" data-task="${task}">
     ${supplement ? `<label class="field"><span>补交内容</span><select name="kind">
       <option value="">沿用原任务</option><option value="report">仅补交报告</option></select></label>
       ${field('材料提示', 'upload_hint', '', 'maxlength="240"')}` : '<p>新链接签发后，旧链接立即失效。</p>'}
     ${field('截止时间', 'expires', expiry(due), 'required', 'datetime-local')}
+    ${reportHint}
     ${foot(supplement ? '确认补交' : '确认签发')}</form>`)
+  const form = $('#renew-followup')
+  const hint = () => checkReports(form, form.elements.kind?.value === 'report' || upload === '1' ? eid : '')
+  if (supplement) form.elements.kind.onchange = hint
+  hint()
 }
 forms['renew-followup'] = async f => {
   const d = values(f)
   if (!d.upload_hint) delete d.upload_hint
-  await issued(await post(f.elements.kind ? 'followup-supplement' : 'link-reissue',
-    { ...d, task: f.dataset.task, confirmed: true }))
+  await sendTask(f, f.elements.kind ? 'followup-supplement' : 'link-reissue',
+    { ...d, task: f.dataset.task, confirmed: true })
 }

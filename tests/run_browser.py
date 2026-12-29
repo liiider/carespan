@@ -17,7 +17,7 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
-DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity')
+DIGITAL = ('course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports')
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty'}
 

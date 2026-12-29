@@ -63,10 +63,15 @@ def public_progress(c, eid, *, date=None, report=False, handoff=False, receipt=N
     # 日期限定的是原提交，答复可以在此后任意一天。先选回执，再取这些回执的公开答复。
     statuses = statuses[:30]
     selected = {x['receipt'] for x in statuses}
-    replies = rows(c, """SELECT t.id AS receipt,t.title,a.content,a.created FROM todo_action a
-        JOIN todo t ON t.id=a.todo AND t.eid=a.eid
-        WHERE a.eid=? AND a.kind='public_reply' AND a.visible_to_patient=1 AND a.todo IN ("""
-        + ','.join('?' for _ in selected) + ') ORDER BY a.created DESC,a.id DESC', eid, *selected) if selected else []
+    query = """SELECT t.id AS receipt,t.title,a.content,a.created FROM todo_action a
+        JOIN todo t ON t.id=a.todo AND t.eid=a.eid JOIN enrollment e ON e.id=t.eid AND e.member=t.member
+        WHERE a.eid=? AND a.kind='public_reply' AND a.visible_to_patient=1 AND t.kind IN ('submission','handoff')"""
+    if not (question or date or report or handoff or receipt):
+        # 固定入口最新公开答复可能属于很早的提交，不能受最近三十份回执的展示上限影响。
+        replies = rows(c, query + ' ORDER BY a.created DESC,a.id DESC LIMIT 30', eid)
+    else:
+        replies = rows(c, query + ' AND a.todo IN (' + ','.join('?' for _ in selected)
+                       + ') ORDER BY a.created DESC,a.id DESC', eid, *selected) if selected else []
     return {'statuses': statuses, 'replies': replies, 'plans': plans(c, eid)}
 
 

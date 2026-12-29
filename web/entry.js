@@ -154,7 +154,7 @@ async function task() {
   const future = t.due > t.today
   const deadline = `${Number(t.expires.slice(5, 7))}月${Number(t.expires.slice(8, 10))}日 ${t.expires.slice(11, 16)}`
   main(`${identity(t)}<h1>${esc(t.title)}</h1>
-    <div class="task-info">${future ? t.due + ' 开始' : '截止 ' + deadline}</div>
+    <div class="task-info">${future ? t.due + ' 开始' : '截止 ' + deadline}${t.revision ? ' · 第 ' + t.revision + ' 版' : ''}</div>
     <form id="single-task" autocomplete="off">
       ${t.kind === 'monitor' ? '<div id="measurements"></div><button class="text-action" id="add-time" type="button">＋ 再填一次测量</button>' :
         t.kind === 'report' ? '' : taskBody(t)}

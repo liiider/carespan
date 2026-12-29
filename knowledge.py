@@ -233,7 +233,8 @@ def facts(c, e):
 def match_reason(v, e, checks, q):
     if v['expired']:
         return '已过有效期'
-    if v['program'] and (not e or e['program'] != v['program'] or e['archived']):
+    # 归档只阻止新入组，现有在管关系仍使用原方案。停用知识有独立的操作。
+    if v['program'] and (not e or e['program'] != v['program']):
         return '限定方案不符'
     if v['when'] != 'all' and v['when'] not in checks:
         return '不满足“' + CONDITIONS[v['when']] + '”'

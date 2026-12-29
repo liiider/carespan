@@ -65,6 +65,7 @@ READ = {
     'overview': care.overview,
     'task': care.task_detail,
     'recipients': followup.recipients,
+    'received-reports': followup.received_reports,
     'monitor-fields': course.monitor_fields,
     'case-brief': drafts.brief,
     'draft-list': drafts.listing,

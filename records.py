@@ -45,6 +45,20 @@ def patient_answer(s, eid, question):
     s.enrollment(eid)
     if re.search('找医生|转人工|想.{0,4}提交给医生|怎么.{0,4}转交', question):
         return '在下方输入问题，点“提交给医生”，核对问题和附件后确认提交。'
+    if (re.search('当时|上次|发给我|之前|派发|收到的', question)
+            and re.search('第几版|哪个版|哪一?版|什么版本|什么版号', question)):
+        # 历史版本号可以核对，但不能借此恢复文章授权或重开已交任务。
+        editions = rows(s.db, """SELECT title,revision,created FROM task WHERE eid=? AND revision IS NOT NULL
+                       AND kind IN ('article','scale') ORDER BY id DESC""", eid)
+        title = re.search('《([^》]+)》', question)
+        named = [x for x in editions if x['title'] and (x['title'] == title[1] if title else x['title'] in question)]
+        candidates = named if named or title else editions
+        if not candidates:
+            return '未查到对应的任务版本。'
+        if len({x['title'] for x in candidates}) > 1:
+            return '请告诉我当时收到的文章或量表标题。'
+        current = candidates[0]
+        return f"当时发给您的是《{current['title']}》第 {current['revision']} 版。"
     if PAST_FORM.search(question) and not REPORT.search(question):
         answers = rows(s.db, """SELECT title,response,submitted FROM task WHERE eid=? AND submitted IS NOT NULL
                     AND kind IN ('survey','scale') ORDER BY submitted DESC,id DESC""", eid)
@@ -255,21 +269,16 @@ def inventory(s, e, q, trace, tools):
             result['个人复诊预约'] = '本项目未查到已登记的个人复诊预约日期'
         if FOLLOW.search(q) and not wants_journey and not re.search('文章|患教|文献|知识库', q):
             result['个人随访安排'] = current_plan(c, eid) if s.doctor else '未查到已登记的个人随访安排'
-        if review or monitor or (s.doctor and REPORT.search(q)):
-            data = course.overview(s, eid, plans(c, eid))
-            count = len(data['open'])
+        if review or monitor or (s.doctor and (REPORT.search(q) or '回执' in q)):
+            receipts, ambiguous = None, False
             if REPLY.search(q) or REPORT.search(q):
                 scope, date, ambiguous = match_progress(c, eid, q)
-                receipts = {x['receipt'] for x in scope['statuses']}
-                data['feedback'] = [x for x in data['feedback'] if x['todo'] in receipts and not ambiguous]
                 if date or REPORT.search(q) or '回执' in q:
-                    for key in ('reports', 'recent', 'open'):
-                        data[key] = [x for x in data[key] if x['todo'] in receipts]
-                    if not review:
-                        data.update(notes=[], missing=[], readings=[], changes=[])
+                    receipts = {x['receipt'] for x in scope['statuses']}
+            data = course.overview(s, eid, plans(c, eid), receipts=receipts, for_context=True)
+            if ambiguous:
+                data['feedback'] = []
             result.update(course.model_facts(data, monitor_only=bool(monitor and not review)))
-            if '医生待处理数' in result:
-                result['医生待处理数'] = count
         if ((s.bound_member is not None and re.search('随访|安排|计划', q)) or
                 ((s.doctor or s.bound_member is not None) and (REPLY.search(q) or REPORT.search(q) or STATUS.search(q)))):
             progress, _, ambiguous = match_progress(c, eid, q)

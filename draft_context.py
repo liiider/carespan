@@ -23,13 +23,15 @@ UNSAFE = re.compile(r'确诊|已诊断|建议.{0,6}(服用|用药|停药|手术|
                     r'每天服|口服|注射|每[天日次].{0,6}[片粒支滴]|无需(复诊|就医)|(?:已|成功)(派发|安排|预约|转交|开具)|'
                     r'肯定没事|指标正常|病情稳定|无需担心|无需复查|无需检查|系统提示|https?://|<script|'
                     r'\d\s*(?:mg|毫克|毫升|片|粒|微克|单位胰岛素)', re.I)
+NEW_DATE = re.compile(r'明[早天晚日]|后[天日]|今[晚早]|下(?:个)?(?:星期|周|月)|周[一二三四五六日末天]|星期[一二三四五六日天]|'
+                      r'[零〇一二三四五六七八九十两\d]+(?:月|日|号|点|时|天后|周后|个月后)|\d{1,2}[-/:]\d{1,2}')
 
 
 def digest(data):
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def sources(data, refs):
+def sources(data, refs, facts):
     """保留生成当时的版本和可直接核对的定位，原件由医生另行授权预览。"""
     out, seen = [], set()
 
@@ -39,20 +41,42 @@ def sources(data, refs):
         seen.add((kind, key))
         out.append(dict(kind=kind, id=key, title=title, body=body, **extra))
 
-    for x in [data['focus'], *data['open'][:5], *data['recent'][:6]]:
-        if not x:
+    # 按实际送给模型的编号回取。比较对象可能早于最近几次随访。
+    selected = [facts.get('本次待办', {}), *facts['未解决事项'], *facts['近期病程']]
+    receipts = {x.get('回执') for x in selected}
+    readings = {x['记录编号'] for x in facts['监测序列']}
+    documents = {x['档案'] for x in facts['原始资料'] + facts['随访记录']}
+    documents.update(x['依据档案'] for x in facts['随访记录'])
+    documents.update(x['医生关联记录'] for x in facts['原始资料'])
+    for x in facts['待补充与待核实']:
+        documents.add(x.get('document'))
+        readings.add(x.get('reading'))
+        receipts.add(x.get('todo'))
+    for change in facts['上次以来的变化']:
+        for x in (change['current'], change.get('previous')):
+            if x:
+                readings.add(x.get('id'))
+                receipts.add(x.get('todo'))
+    for x in [data['focus'], *data['recent']]:
+        if not x or x['todo'] not in receipts:
             continue
         body = x['question'] or x['summary']
         if x['response']:
             body = '\n'.join(a['label'] + '　' + str(a['answer']) for a in x['response'][:12])
         add('todo', x['todo'], '回执 ' + str(x['todo']) + ' · ' + x['title'], body, created=x['created'])
-    for x in data['notes'][:5]:
+    for x in data['notes']:
+        if x['id'] not in documents:
+            continue
         add('document', x['id'], '档案 ' + str(x['id']) + ' · 随访记录 v' + str(x['version']),
             x['content'], created=x['occurred'] or x['created'], basis=x['basis'], source=x['source_document'])
-    for x in data['reports'][:10]:
+    for x in data['reports']:
+        if x['id'] not in documents:
+            continue
         add('document', x['id'], '档案 ' + str(x['id']) + ' · 报告',
             '报告日期 ' + (x['occurred'] or '待补充') + ' · 未解析', created=x['created'], file=x['file'])
-    for r in data['readings'][:24]:
+    for r in data['readings']:
+        if r['id'] not in readings:
+            continue
         label = r['label'] + ' · ' + r['category'] + ' v' + str(r['version'])
         body = (r['value'] + ' ' + r['unit']) if r['value'] is not None else '未测 · ' + r['missing']
         add('reading', r['id'], label, body, created=r['observed'], basis=r['basis'], source=r['document'])
@@ -70,7 +94,7 @@ def sources(data, refs):
 def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), include_hints=True):
     s.medical()
     e = s.enrollment(eid)
-    data = course.overview(s, eid, inbox.plans(s.db, e['id']), todo)
+    data = course.overview(s, eid, inbox.plans(s.db, e['id']), todo, for_context=True)
     focus = data['focus']
     current = focus or next(iter(data['recent']), {})
     # 个案概览可以展示其他事项的存在。起草时不用别的公开回复替本次作答。
@@ -91,7 +115,7 @@ def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), inc
         hint = {'text': '未采用资料 · ' + missed['reason']}
         if hint not in facts['待补充与待核实']:
             facts['待补充与待核实'].append(hint)
-    evidence_list = sources(data, refs)
+    evidence_list = sources(data, refs, facts)
     view = dict(facts=facts, knowledge=refs, sources=evidence_list, question=question,
                 conflict=selected['conflict'], skipped=selected['skipped'])
     public = knowledge.select(s, e, query, audience='patient', public_only=public_only, ignore=ignore)
@@ -145,12 +169,12 @@ def fallback(view, order=gateway.DRAFT_LAYOUT):
     if focus:
         received = '已收到您的' + ('问题' if focus.get('患者转交原话') else '随访资料') + '。'
     if reports:
-        received += f"其中有 {len(reports)} 份报告，内容还需核对原件。"
+        needs_review = any(not x['医生关联记录'] for x in reports)
+        received += f"其中有 {facts['本次报告份数']} 份报告" + ('，内容还需核对原件。' if needs_review else '。')
     missing = []
     if any(x['报告日期'] == '待补充' for x in reports):
         missing.append('报告日期')
-    if any(x.get('未测原因') for x in facts['监测序列']):
-        missing.append('未测项目的情况')
+    # 已经说明未测原因的记录只供医生回顾，不向患者重复催要，更不带入另一条回执。
     approved = [x['body'] for x in view['patient'][:2]]
     if view['conflict']:
         approved = ['相关说明有差异，需要进一步核对。']
@@ -164,6 +188,28 @@ def fallback(view, order=gateway.DRAFT_LAYOUT):
     return dict(summary=record_summary(facts, focus, plans), reply=reply[:4000], plan=plan)
 
 
+def check_patient_draft(patient, view):
+    require(not UNSAFE.search(patient) and not knowledge.PRIVATE.search(patient), '草稿需要重新核对')
+    require(not re.search(r'仅内部|仅医生|医生专用|内部标记|患者自述|[\[【]当前成员', patient), '请核对患者可见内容')
+    plans = view['facts']['个人随访安排']
+    unchecked = patient
+    for plan in plans if isinstance(plans, list) else ():
+        unchecked = unchecked.replace(plan['due'], '')
+    require(not NEW_DATE.search(unchecked), '请由医生核对个人日期')
+    # 患者获准的独立表述可原样使用，不能把医生专用原文、记录或偏好直抄进可发布栏。
+    public = [x['body'] for x in view['patient']]
+    private = [x['body'] for x in view['knowledge']]
+    private.extend(x['原文'] for x in view['facts']['随访记录'])
+    candidate = knowledge.normalized(patient)
+    for body in public:
+        candidate = candidate.replace(knowledge.normalized(body), '\n')
+    for body in private:
+        for part in re.split(r'[\n；。！？]', body):
+            phrase = knowledge.normalized(part)
+            if len(phrase) >= 6:
+                require(phrase not in candidate, '请核对未经批准的文字')
+
+
 def parse(raw, view):
     raw = raw.strip()
     if raw.startswith('```') and raw.endswith('```'):
@@ -171,11 +217,7 @@ def parse(raw, view):
     data = json.loads(raw)
     require(isinstance(data, dict) and set(data) == {'reply', 'plan', 'summary'}, '草稿格式不可用')
     result = {k: text(data[k], '草稿', limit) for k, limit in [('reply', 4000), ('plan', 1000), ('summary', 2000)]}
-    patient = result['reply'] + '\n' + result['plan']
-    require(not UNSAFE.search(patient) and not knowledge.PRIVATE.search(patient), '草稿需要重新核对')
-    require(not re.search('仅内部|仅医生|医生专用|内部标记|患者自述|[\\[【]当前成员', patient), '请核对患者可见内容')
-    for date in re.findall(r'\d{4}[-/年]\d{1,2}[-/月]\d{1,2}', patient):
-        require(date in j(view['facts']['个人随访安排']), '请由医生核对个人日期')
+    check_patient_draft(result['reply'] + '\n' + result['plan'], view)
     return result
 
 

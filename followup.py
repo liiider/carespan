@@ -43,6 +43,31 @@ def recipients(s, _):
         WHERE e.state='在管' ORDER BY m.name,e.id DESC""")
 
 
+def received_reports(s, d):
+    """发起或重发上传任务前提示核对。只取本次入组已经确认转交的材料。"""
+    s.medical()
+    e = s.enrollment(d.get('eid'))
+    files = rows(s.db, """SELECT d.id AS document,d.file,f.name,d.created,x.occurred,t.id AS receipt,
+             count(*) OVER() AS total
+        FROM document d JOIN attachment f ON f.id=d.file AND f.eid=d.eid
+        JOIN handoff h ON h.eid=d.eid AND f.owner='handoff:'||h.id
+        JOIN todo t ON t.handoff=h.id AND t.eid=h.eid AND t.member=h.member
+        LEFT JOIN document_detail x ON x.document=d.id AND x.eid=d.eid
+        WHERE d.eid=? AND h.member=? AND d.kind='报告' AND t.kind='handoff'
+        ORDER BY d.id DESC LIMIT 3""", e['id'], e['member'])
+    total = files[0]['total'] if files else 0
+    for f in files:
+        del f['total']
+    return dict(latest=files[0]['document'] if files else 0, count=total, files=files)
+
+
+def check_reports(s, d, eid):
+    if 'reviewed_report' in d:
+        previous = integer(d['reviewed_report'], 0)
+        require(previous == received_reports(s, {'eid': eid})['latest'],
+                '患者刚提交了新的报告，请核对后再决定是否需要上传', 409)
+
+
 def create(s, d, *, supplement=False):
     s.medical()
     require(d.get('confirmed') is True, '请确认收件人、日期和任务内容')
@@ -77,6 +102,8 @@ def create(s, d, *, supplement=False):
     if tid:
         # 原始令牌不落库。重试只确认原任务，补领链接必须显式重发。
         return {'id': tid, 'task': tid, 'eid': e['id'], 'duplicate': True}
+    if allow:
+        check_reports(s, d, e['id'])
     tid = c.execute("""INSERT INTO task(eid,kind,title,due,created,payload,asset,revision,dedupe,
                        allow_upload,upload_hint,parent_task) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (e['id'], kind, title, due, stamp(), j(payload), ref, revision, key, allow, hint, pid)).lastrowid
@@ -94,6 +121,8 @@ def reissue(s, d):
     require(not t['submitted'] and not t['terminated'] and not t['termination_reason'], '任务已结束', 409)
     e = s.enrollment(t['eid'])
     expires = deadline(d, t['due'])
+    if t['allow_upload']:
+        check_reports(s, d, e['id'])
     s.db.execute("""UPDATE task_link SET revoked_at=? WHERE task=? AND revoked_at IS NULL
                     AND consumed_at IS NULL""", (stamp(), t['id']))
     s.db.execute("""DELETE FROM staged_file WHERE owner_kind='task_link' AND owner_ref IN
@@ -145,7 +174,7 @@ def public_task(c, name, d, cookie):
     if name == 'task':
         public = care.task_view(t, False)
         return {**care.profile(c), 'expires': link['expires'], 'today': day(),
-                **{k: public[k] for k in ('kind', 'title', 'due', 'payload', 'allow_upload', 'upload_hint')}}
+                **{k: public[k] for k in ('kind', 'title', 'due', 'payload', 'allow_upload', 'upload_hint', 'revision')}}
     if name == 'task-upload':
         require(link['allow_upload'], '本次随访无需附件')
         return stage(c, owner, d, min(link['expires'], care.after(24)))
