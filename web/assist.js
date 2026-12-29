@@ -1,6 +1,8 @@
 import {
   $, actions, area, badge, button, esc, field, get, icon, later, options, post, state, toast, url,
 } from './ui.js'
+import { bindReuse } from './reuse.js'
+import { bindComparison } from './comparison.js'
 
 const instances = new WeakMap()
 const instance = el => instances.get(el.closest('.assist'))
@@ -8,12 +10,12 @@ const fmt = x => esc(x?.slice(0, 16) || '时间待核对')
 const modes = { private: 'AI 草稿', records: '按记录整理', cloud: '云端编排 · 本地填入事实' }
 const oneLine = s => esc(s || '暂无')
 
-function sourceList(data) {
+function sourceList(data, label = '') {
   const items = data.sources || []
   const actual = items.filter(x => x.kind !== 'personal')
   const refs = data.knowledge || []
   const notes = data.skipped || []
-  return `<details class="assist-sources"><summary>核对个案来源 · ${actual.length}　专业依据 · ${refs.length}</summary>
+  return `<details class="assist-sources"><summary>${label ? label + ' · ' + actual.length : '核对个案来源 · ' + actual.length + '　专业依据 · ' + refs.length}</summary>
     <template><div class="source-grid">
     ${actual.map(x => `<details><summary>${esc(x.title)}${x.created ? ' · ' + fmt(x.created) : ''}</summary>
       <p class="prose">${oneLine(x.body)}</p>
@@ -22,7 +24,7 @@ function sourceList(data) {
     ${refs.map(x => `<details class="assist-ref"><summary>${esc(x.title)} · v${x.version}${x.conflict ? ' · 有冲突' : ''}</summary>
       <p class="prose">${esc(x.body)}</p><small>${esc([x.source, x.applies, x.exceptions, x.limits].join(' · '))}</small>
       <a href="#knowledge/personal/${x.ref}/${x.version}" target="_blank" rel="noopener">核对该版本 ↗</a></details>`).join('')}
-    ${!refs.length ? '<p class="muted">暂无匹配的专业依据</p>' : ''}
+    ${!refs.length && !label ? '<p class="muted">暂无匹配的专业依据</p>' : ''}
     ${notes.map(x => `<small>未用「${esc(x.title)}」 · ${esc(x.reason)}</small>`).join('')}
     </div></template></details>`
 }
@@ -59,10 +61,13 @@ export function assistPanel(course, e, todo) {
     ], selected)}</select>` : ''}
     ${button('start-draft', '起草回复', 'btn small primary')}
     ${button('draft-more', '补充要求', 'plain')}
+    <button type="button" class="plain toggle-comparison" aria-expanded="false">同题对照</button>
     <span class="draft-history"></span></div>
-    <div class="draft-instruction" hidden>${area('补充要求（选填）', 'request', '', 'rows="2" maxlength="1000" placeholder="如 先核对上次以来的变化"')}</div>` : '<div class="draft-history"></div>'}
+    <div class="draft-instruction" hidden>${area('补充要求（选填）', 'request', '', 'rows="2" maxlength="1000" placeholder="如 先核对上次以来的变化"')}</div>` :
+      '<div class="row"><div class="draft-history"></div><button type="button" class="plain toggle-comparison" aria-expanded="false">历史对照</button></div>'}
     <div class="assist-basis"></div>
     <p class="assist-message muted" role="status" hidden></p>
+    <div class="comparison-box stack" hidden></div>
     <div class="draft-content" hidden></div>
   </section>`
 }
@@ -75,7 +80,7 @@ function viewDraft(d) {
   const by = d.mode === 'records' ? d.metrics.reason : d.model
   return `<div class="draft-review stack">
     <div class="between"><div class="row">${badge(modes[d.mode])}
-      <small>${esc(by)} · v${d.version} · ${fmt(d.created)} · ${d.todo ? '回执 ' + d.todo : '个案回顾'}</small></div>
+      <small>${esc(by)} · <span data-version>v${d.version}</span> · ${fmt(d.created)} · ${d.todo ? '回执 ' + d.todo : '个案回顾'}</small></div>
       ${button('hide-draft', '收起', 'plain')}</div>
     ${d.stale ? `<p class="needs-check">${d.discarded ? '已放弃，保留当时依据。' : '病程、知识或管理状态已变化。仅供回查，请重新起草。'}</p>` : ''}
     <div class="draft-summary"><strong>${d.mode === 'private' ? 'AI 摘要 · 待核对' : '记录摘要'}</strong><p class="prose">${esc(d.summary)}</p></div>
@@ -100,10 +105,14 @@ function viewDraft(d) {
     <div class="between"><div class="row">${d.stale || d.uses.length === 2 ? '' :
       button('save-draft', '仅保存草稿', 'btn small') + button('discard-draft', '放弃草稿', 'plain')}</div>
       <small class="draft-saved">v${d.version} 已保存 · 仅本次</small></div>
-    <details class="draft-log"><summary>起草与修订 · ${d.versions.length} 版</summary>
+    ${draftLog(d)}</div>`
+}
+
+function draftLog(d) {
+  return `<details class="draft-log"><summary>起草与修订 · ${d.versions.length} 版</summary>
       ${d.versions.map(v => `<div><small>v${v.version} · ${esc(v.author)} · ${fmt(v.created)}</small>
         <p class="prose">${esc(v.reply)}\n${esc(v.due)} ${esc(v.plan)}</p></div>`).join('')}
-    </details></div>`
+    </details>`
 }
 
 
@@ -152,17 +161,37 @@ function sync(s, d) {
   panel.hidden = !d
   $('.assist-basis', host).hidden = !!d
   const targetMenu = $('[data-target]', host)
-  if (targetMenu) targetMenu.disabled = !!d
+  if (targetMenu) {
+    targetMenu.disabled = !!d
+    if (d) {
+      if (d.todo && !targetMenu.querySelector('option[value="' + d.todo + '"]')) {
+        targetMenu.add(new Option('回执 ' + d.todo, d.todo))
+      }
+      targetMenu.value = d.todo || ''
+    }
+  }
   if (!d) {
     panel.innerHTML = ''
     return
   }
   panel.innerHTML = viewDraft(d)
-  panel.oninput = () => {
+  const refreshReuse = bindReuse(host, d, {
+    run: fn => run(s, fn), save: () => saveChanges(s), current: () => !!s.draft && !edited(s),
+    reload: async id => {
+      const published = read(s, 'publish')?.checked
+      const next = await get('draft-detail', { eid: s.eid, id })
+      if (!host.isConnected || !s.draft || edited(s)) return
+      sync(s, next)
+      if (published && read(s, 'publish')) read(s, 'publish').checked = true
+      $('.draft-accumulate', host).scrollIntoView({ block: 'nearest' })
+    },
+  })
+  panel.oninput = e => {
+    if (!['reply','plan','due','publish'].includes(e.target.name)) return
     $('.draft-confirm', panel).hidden = true
-    $('.draft-saved', panel).textContent = edited(s) ? '修改尚未保存 · 仅本次' : 'v' + d.version + ' 已保存 · 仅本次'
+    if (['reply','plan'].includes(e.target.name)) refreshReuse()
+    $('.draft-saved', panel).textContent = edited(s) ? '修改尚未保存 · 仅本次' : 'v' + s.draft.version + ' 已保存 · 仅本次'
   }
-  panel.dispatchEvent(new CustomEvent('draft-ready', { bubbles: true, detail: { draft: d, host } }))
 }
 
 function leaveDraft(s) {
@@ -196,6 +225,8 @@ export function bindAssist(host, after, resume) {
   })
   const menu = $('[data-target]', host)
   if (menu) menu.onchange = load
+  bindComparison(host, { active: !!$('.assist-tools', host), target: () => target(s),
+    run: fn => run(s, fn), sourceList, initial: () => getValue(s, 'request') })
   if ($('.assist-tools', host)) load()
   later(loadList)(s)
   if (resume) openDraft(s, resume)
@@ -257,9 +288,11 @@ export async function saveChanges(s) {
   const key = JSON.stringify(p)
   if (s.edit?.key !== key) s.edit = { key, id: crypto.randomUUID() }
   const d = await post('draft-edit', { ...p, request_id: s.edit.id })
-  if (s.host.isConnected) {
+  if (s.host.isConnected && s.draft?.id === d.id) {
     s.draft = d
-    $('.draft-saved', s.host).textContent = 'v' + d.version + ' 已保存 · 仅本次'
+    $('[data-version]', s.host).textContent = 'v' + d.version
+    $('.draft-log', s.host).outerHTML = draftLog(d)
+    $('.draft-saved', s.host).textContent = edited(s) ? '修改尚未保存 · 仅本次' : 'v' + d.version + ' 已保存 · 仅本次'
   }
   return d
 }
@@ -267,6 +300,7 @@ actions['save-draft'] = b => {
   const s = instance(b)
   return run(s, async () => {
     const d = await saveChanges(s)
+    if (!s.host.isConnected || !s.draft || edited(s)) return
     sync(s, d)
     toast('仅保存本次草稿')
   })

@@ -72,6 +72,8 @@ function originNote(origin) {
 
 function detailView(k, v) {
   const scope = programs().find(x => x[0] === v.program)?.[1] || (v.program ? '原方案已归档' : '全部方案')
+  const usage = k.usage.find(x => x.version === v.version)
+  const origin = k.origins.find(x => x.version === v.version)
   const pair = (title, value) => `<dt>${title}</dt><dd>${esc(value || '—')}</dd>`
   const versions = k.versions.map(x => `<a href="${link(k.id, x.version)}" class="${x.version === v.version ? 'viewing' : ''}">
     <strong>v${x.version}　${label(x, k)}</strong><span>${esc(x.created)}</span></a>`).join('')
@@ -80,7 +82,7 @@ function detailView(k, v) {
       <section class="card stack"><div class="between"><div class="row">${badge(catalog.kinds[v.kind])}
         ${badge('v' + v.version + ' · ' + label(v, k), v.version === k.active && !v.expired ? 'good' : '')}</div>
         <div class="row">${k.active ? button('knowledge-stop', '停用 v' + k.active) : ''}
-        <a href="${link(k.id, 'edit')}" class="btn primary">${k.versions[0].reviewed ? '修订新版' : '继续编辑'}</a></div></div>
+        <a href="${link(k.id, 'edit')}" class="btn primary">${k.head !== v.version ? '编辑最新 v' + k.head : k.versions[0].reviewed ? '修订新版' : '继续编辑'}</a></div></div>
         <div class="prose">${esc(v.body)}</div>
         <dl class="knowledge-meta">${pair('适用', v.applies)}${pair('例外', v.exceptions)}${pair('限制', v.limits)}
           ${pair('匹配', v.keywords || (v.kind === 'preference' ? '起草时应用' : ''))}
@@ -89,6 +91,7 @@ function detailView(k, v) {
           ${v.group ? pair('互斥主题', v.group) : ''}${pair('有效期至', v.expires || '未设期限')}
           ${pair('出处', v.source)}${pair('审核', v.reviewer ? v.reviewer + ' · ' + v.reviewed : '待审核')}</dl>
         ${originNote(v.origin)}
+        ${origin ? `<a class="link" href="#case/${origin.eid}/draft/${origin.draft}">回查改稿 #${origin.draft} · v${origin.edit} ↗</a>` : ''}
       </section>
       <section class="card stack"><div class="row"><h2>患者咨询</h2>
         ${v.approved && k.active === v.version && !v.expired ? badge('允许引用', 'good') : badge('当前不可引用')}</div>
@@ -97,6 +100,11 @@ function detailView(k, v) {
       </section></div>
       <aside class="card stack"><div class="between"><h2>版本与操作</h2>${button('knowledge-trial', '试问', 'btn small')}</div>
         <nav class="knowledge-history">${versions}</nav>
+        <div class="source-note usage-note">
+          <strong>v${v.version} 参与起草 ${usage?.drafts || 0} 次</strong>
+          ${usage ? `<p class="mt8">其中 ${usage.applied} 份确认了回复或安排，${usage.revised} 份修改了回复再确认。</p>
+            <p class="muted mt8">按草稿计数。列为依据不代表该条内容被采纳。</p>` : ''}
+        </div>
         ${k.actions.map(x => `<p class="muted">${esc(x.created)}<br>${esc(x.actor)} · ${esc(x.action)} v${x.version}${x.reason ? ' · ' + esc(x.reason) : ''}</p>`).join('')}
       </aside>
     </div></div>`
@@ -107,10 +115,10 @@ export function knowledgeFields(meta, v = {}, reuse = false) {
   const kinds = Object.entries(meta.kinds).filter(([k]) => !reuse || ['experience','reply','preference'].includes(k))
   const choices = Object.entries(meta.conditions)
   return `<div class="stack knowledge-fields">
-    <div class="form-grid">${select('类别', 'kind', kinds, v.kind || 'experience')}
+    <div class="${reuse ? '' : 'form-grid'}">${reuse ? `<input type="hidden" name="kind" value="${esc(v.kind)}">` : select('类别', 'kind', kinds, v.kind || 'experience')}
       ${field('标题', 'title', v.title, 'required maxlength="200" placeholder="如 复查材料核对"')}</div>
     ${area('医生要点', 'body', v.body, 'rows="4" maxlength="6000" required placeholder="记录可重复使用的做法，去除个案信息"')}
-    ${field('出处或出版信息', 'source', v.source, 'maxlength="400" placeholder="如 个人复盘、文献作者与出版日期"')}
+    ${reuse ? '' : field('出处或出版信息', 'source', v.source, 'maxlength="400" placeholder="如 个人复盘、文献作者与出版日期"')}
     ${originNote(v.origin)}
     <div class="form-grid">${field('适用范围', 'applies', v.applies, 'maxlength="400" placeholder="用在什么情形"')}
     ${field('问题关键词', 'keywords', v.keywords, 'maxlength="300" placeholder="如 准备材料、要带什么"')}</div>

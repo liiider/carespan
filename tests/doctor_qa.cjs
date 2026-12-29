@@ -40,21 +40,22 @@ async function page(browser, width = 390) {
   return p
 }
 
-async function register(d, p, plan, name = '小桥') {
+async function register(d, p, plan, name = '小桥', phone = '13000000001') {
   const invitation = await api(d, 'doctor/invite-create', { kind: 'register' })
   const token = invitation.link.split('/').at(-1)
-  await api(p, 'public/invite-submit', { token, name, phone: '13000000001', consent: true, remember: true })
+  await api(p, 'public/invite-submit', { token, name, phone, consent: true, remember: true })
   const result = await api(d, 'doctor/invite-review', { id: invitation.id, action: 'approve', program: plan.ref, ver: plan.ver })
   await api(p, 'public/invite-claim', { token })
   return result.eid
 }
 
-async function snap(p, name, sizes = [1350, 1024, 390, 320]) {
+async function snap(p, name, sizes = [1350, 1024, 390, 320], anchor) {
   const original = p.viewportSize()
   await p.locator('#toast').waitFor({ state: 'hidden' })
   await p.mouse.move(1, 1)
   for (const width of sizes) {
     await p.setViewportSize({ width, height: heights[width] })
+    if (anchor) await anchor.evaluate(el => el.scrollIntoView({ block: 'start' }))
     await p.evaluate(async () => {
       await Promise.all(document.getAnimations().filter(x => x.effect?.getTiming().iterations === 1)
         .map(x => x.finished.catch(() => {})))

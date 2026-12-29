@@ -62,6 +62,7 @@ def detail(s, d):
     result.update(json.loads(r['basis']))
     result['versions'] = rows(c, 'SELECT * FROM assist_edit WHERE draft=? ORDER BY version DESC', r['id'])
     result['uses'] = rows(c, 'SELECT * FROM assist_use WHERE draft=? ORDER BY created', r['id'])
+    result['reused'] = rows(c, 'SELECT * FROM reuse_event WHERE draft=? ORDER BY id', r['id'])
     result.update({k: result['versions'][0][k] for k in ('reply', 'plan', 'due')})
     ended = s.enrollment(r['eid'], False)['state'] != '在管'
     result['stale'] = bool(ended or r['discarded'] or snapshot(s, r)['hash'] != r['current_hash'])
@@ -98,6 +99,8 @@ def create(s, d, cfg):
                       view['hash'], view['hash'])).lastrowid
         c.execute('INSERT INTO assist_edit VALUES(?,1,?,?,?,?,?)',
                   (rid, '按记录整理' if result['mode'] == 'records' else 'AI 草稿', result['reply'], result['plan'], '', now))
+        c.executemany('INSERT INTO draft_reference VALUES(?,?,?)',
+                      [(rid, x['ref'], x['version']) for x in view['knowledge']])
         return detail(s, {'id': rid, 'eid': eid})
 
 

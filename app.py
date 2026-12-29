@@ -23,8 +23,10 @@ from urllib.parse import parse_qs, quote, urlsplit
 import care
 import chat
 import course
+import comparison
 import drafts
 import extraction
+import reuse
 import consulting
 import followup
 import inbox
@@ -67,6 +69,8 @@ READ = {
     'case-brief': drafts.brief,
     'draft-list': drafts.listing,
     'draft-detail': drafts.detail,
+    'compare-list': comparison.listing,
+    'compare-detail': comparison.detail,
     'todo': inbox.detail,
     'threads': chat.list_threads,
     'thread': chat.thread,
@@ -99,6 +103,9 @@ WRITE = {
     'reading-review': course.review,
     'draft-edit': drafts.edit,
     'draft-discard': drafts.discard,
+    'reuse-preview': reuse.preview,
+    'reuse-save': reuse.save,
+    'compare-review': comparison.review,
     'draft-apply': drafts.apply,
     'candidate-review': extraction.review,
     'reextract': care.reextract,
@@ -290,12 +297,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             owner = owner_for(c, role, token)
             s = Scope(c, owner, legacy_qa=self.server.legacy_qa)
-            if name in ('case-draft', 'extract-readings'):
+            if name in ('case-draft', 'extract-readings', 'compare-create'):
                 s.medical()
                 require(post, '请提交起草请求', 405)
                 key = text(data.get('request_id'), '请求编号', 80)
                 with self.server.inference_locks[hash(key) % len(self.server.inference_locks)]:
-                    action = drafts.create if name == 'case-draft' else extraction.extract
+                    action = {'case-draft': drafts.create, 'extract-readings': extraction.extract,
+                              'compare-create': comparison.create}[name]
                     result = action(s, data, self.server.provider)
                 return self.send_json(result)
             if name == 'model-settings':

@@ -179,3 +179,28 @@ CREATE TABLE reading_candidate(
     created TEXT NOT NULL, decision TEXT CHECK(decision IN ('已核实','未采用')),
     actor TEXT, reviewed TEXT, reason TEXT, reading INTEGER UNIQUE REFERENCES reading,
     UNIQUE(todo,field,quote));
+
+-- v8 reuse
+CREATE TABLE reuse_event(
+    id INTEGER PRIMARY KEY, draft INTEGER NOT NULL, edit INTEGER NOT NULL, action TEXT NOT NULL,
+    item INTEGER NOT NULL, version INTEGER NOT NULL, created TEXT NOT NULL, actor TEXT NOT NULL,
+    FOREIGN KEY(draft,edit) REFERENCES assist_edit(draft,version),
+    FOREIGN KEY(item,version) REFERENCES knowledge_version(item,version), UNIQUE(item,version),
+    UNIQUE(draft,edit,action,item));
+CREATE INDEX reuse_by_draft ON reuse_event(draft,edit);
+CREATE TABLE comparison(
+    id INTEGER PRIMARY KEY, eid INTEGER NOT NULL REFERENCES enrollment, todo INTEGER REFERENCES todo,
+    owner TEXT NOT NULL, request TEXT NOT NULL, fingerprint TEXT NOT NULL, question TEXT NOT NULL,
+    model TEXT NOT NULL, created TEXT NOT NULL, facts TEXT NOT NULL, sources TEXT NOT NULL, variants TEXT NOT NULL,
+    comparable INTEGER NOT NULL, reverse_order INTEGER NOT NULL CHECK(reverse_order IN (0,1)),
+    UNIQUE(owner,request));
+CREATE TABLE comparison_review(
+    id INTEGER PRIMARY KEY, comparison INTEGER NOT NULL REFERENCES comparison,
+    actor TEXT NOT NULL, created TEXT NOT NULL, ratings TEXT NOT NULL,
+    revealed INTEGER NOT NULL CHECK(revealed IN (0,1)));
+CREATE INDEX comparison_scope ON comparison(eid,todo);
+CREATE TABLE draft_reference(
+    draft INTEGER NOT NULL REFERENCES assist_draft, item INTEGER NOT NULL, version INTEGER NOT NULL,
+    FOREIGN KEY(item,version) REFERENCES knowledge_version(item,version),
+    PRIMARY KEY(draft,item,version));
+CREATE INDEX version_usage ON draft_reference(item,version);

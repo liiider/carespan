@@ -1970,6 +1970,16 @@
 .todo-dialog .dialog-title small { color: var(--muted); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
 .todo-dialog .dialog-title .close { flex: none; }
 .todo-dialog .assist { scroll-margin-top: 64px; }
+@media(min-width: 851px) {
+  .todo-dialog .todo-left {
+    position: sticky;
+    align-self: start;
+    top: 56px;
+    max-height: calc(88dvh - 110px);
+    overflow-y: auto;
+    padding-right: 8px;
+  }
+}
 .todo-history { margin-top: 14px; min-width: 0; }
 .todo-history summary, .manual-actions summary { cursor: pointer; color: var(--dark); font-size: 14px; }
 .todo-columns .log-entry :is(.row, small) { overflow-wrap: anywhere; }
@@ -1987,3 +1997,35 @@
 .measurement-candidates .source-note.pending { background: var(--warn-bg); }
 .measurement-candidates .source-note summary { color: var(--dark); }
 .measurement-candidates .source-note .prose { margin: 6px 0; }
+
+/* 改稿和可复用版本各自核对 */
+.draft-accumulate, .reuse-tools { font-size: 14px; display: grid; gap: 8px; min-width: 0; }
+.reuse-tools select { max-width: 100%; min-width: 0; width: auto; padding: 8px; font-size: 14px; }
+.reuse-tools > .row, .reuse-preview { min-width: 0; }
+.reuse-tools > .row { border-top: 1px solid var(--line); padding-top: 12px; }
+.reuse-tools :is(.reuse-hint,.reuse-preview):empty { display: none; }
+.reuse-editor { border-top: 1px solid var(--line); padding: 14px 0 8px; scroll-margin-top: 80px; }
+.reuse-editor .knowledge-fields { gap: 10px; }
+.reuse-editor .check-line { align-items: flex-start; }
+.usage-note { font-size: 14px; }
+@media(max-width: 1080px) {
+  .todo-dialog .reuse-editor .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 同题对照及医生逐项评阅 */
+.comparison-box { container-type: inline-size; font-size: 14px; padding: 16px 0; margin-top: 10px; border-block: 1px solid var(--line); }
+.comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.comparison-grid > *, .comparison-box .stack { min-width: 0; }
+.comparison-side { background: var(--surface-subtle); border-radius: var(--radius-sm); padding: 14px; align-content: start; gap: 10px; }
+.comparison-box .between { flex-wrap: wrap; }
+.comparison-box summary { cursor: pointer; color: var(--dark); }
+.comparison-box .assist-sources { margin-top: 0; }
+.comparison-box :is(select,textarea) { max-width: 100%; font-size: 14px; }
+.comparison-box [aria-label="历史对照"] { min-width: 0; width: auto; max-width: min(100%,380px); }
+.comparison-result { scroll-margin-top: 90px; }
+@container(max-width: 700px) {
+  .comparison-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@container(max-width: 430px) {
+  .comparison-grid .form-grid { grid-template-columns: minmax(0,1fr); }
+}

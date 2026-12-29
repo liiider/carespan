@@ -317,7 +317,7 @@ export async function caseView(eid, channel, ref, ok, frame) {
       `<div id="dm-content" class="detail-body">${detailBody()}</div>`,
   )
   recentTasks()
-  bindCaseDraft()
+  bindCaseDraft(channel === 'draft' ? ref : undefined)
 }
 function bindCaseDraft(resume) {
   const eid = data.enrollment.id

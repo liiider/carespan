@@ -57,7 +57,10 @@ def patient_answer(s, eid, question):
     reply = REPLY.search(question)
     report = REPORT.search(question)
     status = STATUS.search(question)
-    if not reply and re.search('要带|需要带|带哪些|准备|如何上传|怎么上传|注意事项|如何提交|怎么提交|要提交什么|需要.{0,4}材料|哪些报告', question) and not re.search('交上|收到|交过|已交|交了吗|回执', question):
+    instruction = re.search('要带|需要带|带哪些|准备|如何上传|怎么上传|注意事项|如何提交|怎么提交|要提交什么|需要.{0,4}材料|哪些报告', question)
+    # “我已经交过了”常是材料问题的背景。只在确实询问提交状态时优先返回回执。
+    check_status = re.search('交上|收到了?[没吗嘛]|收到没有|交过了?[没吗嘛]|交了吗|[有收]没有收到|是否收到|回执', question)
+    if not reply and instruction and not check_status:
         return None
     plan = re.search('安排|计划|下次随访|下次随诊', question) and not re.search('方案|原文|通用', question)
     booking = re.search('预约|复诊|下次复查', question)

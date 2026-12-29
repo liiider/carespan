@@ -67,7 +67,7 @@ def sources(data, refs):
     return out
 
 
-def collect(s, eid, todo=None, question='', *, public_only=False, ignore=()):
+def collect(s, eid, todo=None, question='', *, public_only=False, ignore=(), include_hints=True):
     s.medical()
     e = s.enrollment(eid)
     data = course.overview(s, eid, inbox.plans(s.db, e['id']), todo)
@@ -83,11 +83,11 @@ def collect(s, eid, todo=None, question='', *, public_only=False, ignore=()):
     query = '\n'.join(x for x in keywords if x)
     selected = knowledge.select(s, e, query, drafting=True, public_only=public_only, ignore=ignore)
     refs = selected['refs']
-    if selected['conflict']:
+    if include_hints and selected['conflict']:
         data['missing'].append({'text': '相同主题的专业依据不一致，请核对差异'})
     facts = course.model_facts(data)
     facts.update(项目=e['title'], 方案版本=e['ver'], 当前阶段=e['stage_title'] or '未记录')
-    for missed in selected['skipped']:
+    for missed in selected['skipped'] if include_hints else ():
         hint = {'text': '未采用资料 · ' + missed['reason']}
         if hint not in facts['待补充与待核实']:
             facts['待补充与待核实'].append(hint)

@@ -9,7 +9,7 @@ import care
 import programs
 import knowledge
 import workspace
-from catalog import checksum, connect, scalar, setup
+from catalog import checksum, connect, j, scalar, setup
 
 
 class Migration(unittest.TestCase):
@@ -41,6 +41,15 @@ class Migration(unittest.TestCase):
                 knowledge.save(doc, dict(confirmed=True, review=True, kind='note', title='虚构指南复核',
                     source='虚构来源', keywords='材料', applies='核对', exceptions='无', limits='只核对说明',
                     body='保留既有库的审核版本', request_id='migration'))
+            if version >= 7:
+                # 保留 v7 的原始写入形态，不能调用要求新版索引的起草流程。
+                c.execute("""INSERT INTO assist_draft(owner,eid,todo,request,request_hash,created,question,
+                    mode,model,metrics,summary,facts,sources,basis,initial_hash,current_hash)
+                    VALUES('doctor',1,1,'old','old','2026-01-03','材料','records','','{}','摘要','{}',
+                    '[]',?,'old','old')""", (j(dict(knowledge=[dict(ref='1', version=1)])),))
+                c.execute("INSERT INTO assist_edit VALUES(1,1,'按记录整理','回复','计划','','2026-01-03')")
+                if version >= 8:
+                    c.execute('INSERT INTO draft_reference VALUES(1,1,1)')
 
     def test_interrupt_and_repeat(self):
         for version in range(4, int(workspace.SCHEMA_VERSION)):
@@ -69,6 +78,8 @@ class Migration(unittest.TestCase):
                     self.assertEqual(scalar(current, 'SELECT content FROM todo_action'), '旧反馈')
                     self.assertEqual(scalar(current, 'SELECT content FROM message'), '旧消息')
                     self.assertIsNone(scalar(current, 'SELECT occurred FROM handoff'))
+                    if version >= 7:
+                        self.assertEqual(scalar(current, 'SELECT version FROM draft_reference WHERE item=1 AND draft=1'), 1)
                     doc, _ = workspace.demo_scopes(current)
                     old = next(x for x in care.person(doc, {'id': 1})['timeline'] if x.get('document') == 2)
                     self.assertEqual(old['category'], '旧记录待核对')

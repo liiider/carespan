@@ -83,6 +83,14 @@ def detail(s, d):
     k['versions'] = [unpack(v) for v in rows(s.db, """SELECT * FROM knowledge_version
                        WHERE item=? ORDER BY version DESC""", k['id'])]
     k['actions'] = rows(s.db, 'SELECT * FROM knowledge_action WHERE item=? ORDER BY id DESC', k['id'])
+    k['usage'] = rows(s.db, """SELECT r.version,count(DISTINCT r.draft) AS drafts,
+        count(DISTINCT u.draft) AS applied,
+        count(DISTINCT CASE WHEN v.reply!=b.reply AND u.part='reply' THEN u.draft END) AS revised
+        FROM draft_reference r LEFT JOIN assist_use u ON u.draft=r.draft
+        LEFT JOIN assist_edit v ON v.draft=u.draft AND v.version=u.version
+        LEFT JOIN assist_edit b ON b.draft=r.draft AND b.version=1 WHERE r.item=? GROUP BY r.version""", k['id'])
+    k['origins'] = rows(s.db, """SELECT e.version,e.draft,e.edit,a.eid FROM reuse_event e
+                    JOIN assist_draft a ON a.id=e.draft AND a.owner=? WHERE e.item=?""", s.owner, k['id'])
     return k
 
 
@@ -91,7 +99,8 @@ def listing(s, d):
     q = text(d.get('q', ''), '搜索词', 200, True).lower()
     items = []
     for r in rows(s.db, """SELECT k.id,k.active,k.revision,k.head,k.updated,v.title,v.kind,v.scope,v.body,
-          a.patient IS NOT NULL AS approved,a.scope AS current_scope,a.title AS current_title
+          a.patient IS NOT NULL AS approved,a.scope AS current_scope,a.title AS current_title,
+          v.reviewer IS NULL AS draft,v.origin_ref IS NOT NULL AS linked
           FROM knowledge_item k JOIN knowledge_version v ON v.item=k.id AND v.version=k.head
           LEFT JOIN knowledge_version a ON a.item=k.id AND a.version=k.active
           WHERE k.owner=? AND instr(lower(v.title||v.body||v.source||v.scope||coalesce(a.title,'')||
@@ -100,8 +109,6 @@ def listing(s, d):
         active_scope = json.loads(r.pop('current_scope') or '{}')
         r['expired'] = bool(active_scope.get('expires') and active_scope['expires'] < day())
         r['preview'] = r.pop('body')[:120]
-        r['draft'] = not bool(scalar(s.db, 'SELECT reviewer FROM knowledge_version WHERE item=? AND version=?',
-                                     r['id'], r['head']))
         items.append(r)
     return dict(items=items, kinds=KINDS, conditions=CONDITIONS)
 
