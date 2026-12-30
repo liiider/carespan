@@ -137,13 +137,15 @@ def run(name, output, *, local=None):
             import qa_demo
             if name == 'intents':
                 import consult_samples as q
+                import qa_patient_papers
                 from catalog import connect
                 from contextlib import closing
-                from core import day
+                from core import day, Scope, DOCTOR
                 with patch.object(workspace, 'CATALOG', path.with_name('absent.sqlite3')):
                     patients = qa_demo.create(path)
                 with closing(connect(path)) as c, c:
                     c.execute('UPDATE followup_plan SET due=? WHERE eid=1', (day(),))
+                    qa_patient_papers.seed(Scope(c, DOCTOR))
             else:
                 patients = qa_demo.create(path)
         else:
