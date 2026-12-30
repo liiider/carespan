@@ -87,7 +87,9 @@ def run(cfg):
                                   (part.get('transfer') and not part.get('sources'))
                                   for text,part in zip(expected,parts)))
                 ok.append(passed)
-                print('逐问',i,result.get('mode','本机规则'),'通过' if passed else '需复核',flush=True)
+                chosen = ['标签' if p['answer']==LABEL else '封套' if p['answer']==COVER else
+                          '待核' if p.get('transfer') else '其他' for p in parts]
+                print('逐问',i,result.get('mode','本机规则'),'通过' if passed else '需复核',chosen,flush=True)
             print('独立保管场景',sum(ok),'/',len(ok))
             return all(ok)
         finally:

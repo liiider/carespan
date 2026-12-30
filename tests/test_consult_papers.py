@@ -81,6 +81,21 @@ class PaperQuestions(unittest.TestCase):
         self.assertTrue(second['transfer'])
         self.assertNotIn(papers.COVER,result['answer'])
 
+    def test_model_repeats_one_approval_for_an_irrelevant_topic(self):
+        for q,known in ((PAIR,0), ('小标签的字体是哪种？小标签需不需要保管？',1)):
+            result,_ = self.ask(q,{'引用1':[1],'引用2':[1]})
+            self.assertEqual(result['parts'][known]['answer'],papers.LABEL)
+            self.assertTrue(result['parts'][1-known]['transfer'])
+            self.assertEqual(result['answer'].count(papers.LABEL),1)
+            self.assertEqual(result['mode'],'approved')
+
+    def test_one_approval_can_cover_two_explicitly_supported_topics(self):
+        selected = dict(refs=[dict(title='材料说明',body='请保留原件，复查要带复印件。')],
+                        parts=[dict(match='原件怎么保存',topic='材料留存',allowed=[1]),
+                               dict(match='复查准备什么',topic='材料准备',allowed=[1])])
+        raw = json.dumps({'引用1':[1],'引用2':[1]})
+        self.assertEqual(consulting.match_numbers(raw,selected),('matched',[[1],[1]]))
+
     def test_same_topic_exception_cannot_get_back_into_input(self):
         for q in papers.EXCEPTION:
             with patch.object(model,'complete') as call:
