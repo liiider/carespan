@@ -307,13 +307,13 @@ def run(root,size,stage):
             dest=file(root,size,arm,key,variant)
             if dest.exists():
                 return json.loads(dest.read_text())
-            if server.poll() is not None:
-                raise RuntimeError('本机模型进程已退出，已保留完成项')
+            server.ensure_running()
             row=evaluate(root,meta,cfg,arm,item[variant],item['entry'],key[1],extra)
             row.update(key=key,variant=variant,arm=arm,size=size,cold_ms=cold,code=meta['code'])
             save(dest,row)
             print(time.strftime('%H:%M:%S'),size,arm,key,variant,row['mode'],row['wall_ms'],
                   len(row['calls']),flush=True)
+            server.ensure_running()
             return row
         for item,variant in items(stage):
             res=execute(item,variant,'C')

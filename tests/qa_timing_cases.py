@@ -70,8 +70,9 @@ def prepare(root,size):
         for i in range(len(TOPICS)):
             side=secrets.randbits(1)
             manual=build(i,side)
-            require(process.poll() is None,'本机推理进程已停止，不能继续生成配对材料')
+            process.ensure_running()
             draft=build(i,1-side,cfg)
+            process.ensure_running()
             require(len(manual['business'])==len(draft['business']),'配对记录条数不同')
             pairs.append(dict(manual=manual,assisted=draft))
             print(i+1,draft['mode'],draft['metrics'].get('total_ms','—'),flush=True)

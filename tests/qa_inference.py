@@ -54,6 +54,22 @@ def swap_mib():
     return None
 
 
+class LocalProcess:
+    """内存保护先通知评测方，llama.cpp 完全退出前不得再提交新请求。"""
+    def __init__(self, server, stop):
+        self.server, self.stop = server, stop
+
+    @property
+    def pid(self):
+        return self.server.pid
+
+    def ensure_running(self):
+        if self.stop.is_set():
+            raise RuntimeError('内存保护已请求停模，保留已记录的尝试，停止后续推理。')
+        if self.server.poll() is not None:
+            raise RuntimeError('本机推理进程已退出，已保留完成项。')
+
+
 def watch_memory(server, baseline, stop):
     # 只停止该次 QA 的子进程，不修改系统内存限制、交换文件或其他应用。
     low = 0
@@ -64,6 +80,7 @@ def watch_memory(server, baseline, stop):
         swap = swap_mib()
         low = low + 1 if available is not None and available <= 4 else 0
         if low >= 3 or (baseline is not None and swap is not None and swap - baseline > 1536):
+            stop.set()
             print('内存压力过高，停止本轮本机推理',available,swap,flush=True)
             server.terminate()
             break
@@ -76,7 +93,8 @@ def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
     weights = [ROOT / name for _, name, _ in sources(size)]
     if not executable.exists() or not all(w.is_file() for w in weights):
         raise FileNotFoundError('请先核对服务器与对应档位的离线权重')
-    if pressure() is not None and pressure() < 20:
+    available = pressure()
+    if available is not None and available < 20:
         raise RuntimeError('当前内存压力较大，暂不加载本地模型。')
     key = secrets.token_urlsafe(24)
     alias = 'Qwen3.5-35B-A3B-UD-IQ2_XXS' if size=='35' else f'Qwen2.5-{size}B-Instruct-Q4_K_M'
@@ -99,14 +117,17 @@ def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
             server = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, stderr=output, cwd=tmp,
                                       env={'PATH':'/usr/bin:/bin','HOME':tmp, 'TMPDIR':tmp, 'LANG':'en_US.UTF-8'})
             stop = threading.Event()
+            process = LocalProcess(server, stop)
             guard = threading.Thread(target=watch_memory,args=(server,baseline,stop),daemon=True)
             guard.start()
             try:
                 while not health(number, key):
-                    if server.poll() is not None or time.monotonic() - start > 160:
+                    if stop.is_set() or server.poll() is not None or time.monotonic() - start > 160:
                         print(log.read_text(errors='replace')[-2000:].replace(key,'[隐藏]'), flush=True)
+                        process.ensure_running()
                         raise RuntimeError('本机推理进程未就绪')
                     time.sleep(.25)
+                process.ensure_running()
                 load_ms = round(1000 * (time.monotonic()-start))
                 for line in log.read_text(errors='replace').splitlines():
                     if any(x in line for x in ('offloaded ', 'n_ctx_per_seq', 'model params', 'model size',
@@ -114,7 +135,7 @@ def inference(size='14', *, slots=1, context=4096, layers=99, batch=256):
                         print(line[:170], flush=True)
                 print('健康检查通过，载入耗时', load_ms, '毫秒', flush=True)
                 yield dict(model=alias, provider='local', endpoint=f'http://127.0.0.1:{number}/v1/chat/completions',
-                           key=key, temperature=0, max_tokens=768, deployment_mode='private'), server, load_ms
+                           key=key, temperature=0, max_tokens=768, deployment_mode='private'), process, load_ms
             finally:
                 stop.set()
                 guard.join(timeout=3)
@@ -137,6 +158,5 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with inference(args.size, layers=args.layers) as (settings, process, cold):
         for suite in args.suite:
-            if process.poll() is not None:
-                raise RuntimeError('推理服务已停止，剩余组未执行')
+            process.ensure_running()
             run(suite,None,local=settings)
