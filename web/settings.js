@@ -39,12 +39,34 @@ function fields(provider, cfg) {
   </div>`
 }
 
+function demoForm(cfg) {
+  const saved = cfg.key_status === 'saved'
+  const hint = saved ? '已保存，留空保留现有密钥' : cfg.env_key ? '已通过环境变量接入，可填新密钥覆盖' : '粘贴 OpenAI API Key'
+  return `<form id="demo-model" autocomplete="off" class="stack">
+    ${field('服务地址','endpoint',cfg.endpoint,'required spellcheck="false"','url')}
+    ${field('模型名称','model',cfg.model,'required spellcheck="false"')}
+    <label class="field"><span>API Key</span><input name="key" type="password" autocomplete="new-password"
+      placeholder="${hint}" ${saved || cfg.env_key ? '' : 'required'}></label>
+    <div class="row"><button type="button" class="btn" id="model-test">测试连接</button>
+      <output class="muted" aria-live="polite"></output></div>
+    ${foot()}
+  </form>`
+}
+
+forms['demo-model'] = async form => {
+  const ai = await post('model-settings', { ...values(form), provider:'openai' })
+  updateModel(ai)
+  if (form.isConnected) close()
+  toast('已启用 ' + ai.model)
+}
+
 export async function openSettings(button) {
   const data = await get('model-settings').catch(() => ({ fixed: true, model: '模型配置不可用' }))
   if (!button.isConnected) return
   const doctor = state.home.doctor
+  const demo = data.deployment_mode === 'demo_cloud'
   const cloud = data.deployment_mode === 'cloud'
-  const available = Object.entries(services).filter(([id]) => cloud || id !== 'openai')
+  const available = Object.entries(services).filter(([id]) => demo ? id === 'openai' : cloud || id !== 'openai')
   const selected = available.some(([id]) => id === data.provider) ? data.provider : 'local'
   const tabs = available.map(([id, name]) =>
     `<label><input type="radio" name="provider" value="${id}" ${selected === id ? 'checked' : ''}><span>${name}</span></label>`,
@@ -74,11 +96,11 @@ export async function openSettings(button) {
     </div>${foot('保存提醒')}
   </form>
   <section id="model-panel" hidden>
-    <div class="between model-summary"><b>${data.deployment_mode ? (cloud ? '云托管' : '私有部署') : '模型服务'}</b>
+    <div class="between model-summary"><b>${demo ? '线上体验模型（OpenAI 兼容）' : data.deployment_mode ? (cloud ? '云托管' : '私有部署') : '模型服务'}</b>
       ${badge(status, data.enabled ? 'good' : '')}</div>
-    <p class="muted mt8">${cloud ? '模型只接收预设问题类别与段落名称。自由提问、历史、资料原文和附件均留在本工作库。' :
+    <p class="muted mt8">${demo && data.fixed ? '模型服务由演示管理员配置，仅供查看。请仅使用虚构资料。' : demo ? '仅用于虚构演示数据，配置后即时启用 Pi 多轮查证与报告视觉识别。' : cloud ? '模型只接收预设问题类别与段落名称。自由提问、历史、资料原文和附件均留在本工作库。' :
       '仅允许本机或内网地址。启用后可向所选模型发送问题及当前授权的资料摘录，不发送原件。'}</p>
-    ${data.fixed ? '' : `<form id="model-settings" autocomplete="off">
+    ${data.fixed ? '' : demo ? demoForm(data.profiles.openai) : `<form id="model-settings" autocomplete="off">
       <label class="check-line"><input type="checkbox" name="enabled" ${data.enabled ? 'checked' : ''}>启用模型</label>
       <fieldset class="model-config">
         <div class="model-tabs" role="radiogroup" aria-label="模型服务">${tabs.join('')}</div>
@@ -93,6 +115,26 @@ export async function openSettings(button) {
     $('.error', dialog).hidden = true
   }
   if (data.fixed) return
+  if (demo) {
+    const form = $('#demo-model')
+    const test = $('#model-test')
+    const result = $('output', form)
+    form.oninput = () => { result.textContent = '' }
+    test.onclick = async () => {
+      if (!form.reportValidity()) return
+      test.disabled = true
+      result.textContent = '连接中…'
+      try {
+        const {elapsed_ms} = await post('model-test', values(form))
+        if (result.textContent) result.textContent = `连接成功 · ${elapsed_ms} ms`
+      } catch (error) {
+        if (result.textContent) result.textContent = error.message
+      } finally {
+        test.disabled = false
+      }
+    }
+    return
+  }
   const form = $('#model-settings')
   const config = $('.model-config', form)
   const toggle = form.elements.enabled

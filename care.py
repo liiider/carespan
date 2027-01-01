@@ -643,10 +643,12 @@ def overview(s, d):
     data = {'enrollment': e, 'tasks': task_list, 'documents': docs, 'observations': obs, 'today': day()}
     if s.doctor:
         data['course'] = course.overview(s, eid, inbox.plans(c, eid), docs=docs)
+        data['submissions'] = inbox.recent_submissions(c, eid)
         data.update(todos=inbox.queue(s, eid=eid), metrics=rows(c, 'SELECT * FROM metric WHERE ref=? AND enabled ORDER BY position,rowid', e['program']),
                     jobs=job_history(c, eid), journey=one(c, 'SELECT * FROM journey_state WHERE eid=?', eid),
                     decisions=rows(c, 'SELECT * FROM decision WHERE eid=? ORDER BY id', eid),
-                    stages=rows(c, 'SELECT position,title FROM stage WHERE ref=? AND ver=? ORDER BY position', e['program'], e['ver']),
+                    stages=rows(c, """SELECT position,title,CASE WHEN position=? THEN body END AS body
+                                   FROM stage WHERE ref=? AND ver=? ORDER BY position""", e['stage'], e['program'], e['ver']),
                     assessments=[hydrate(x, 'alerts') for x in rows(c, """SELECT a.*,t.title FROM assessment a
                          JOIN task t ON t.id=a.task WHERE a.eid=? ORDER BY a.id DESC""", eid)])
     return data

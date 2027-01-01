@@ -246,7 +246,7 @@ async function exchange(d, p) {
   await d.locator('.case-section-head [data-kind=documents]').click()
   await d.locator('dialog .case-item').filter({ hasText: 'test.png' }).click()
   const down = d.waitForEvent('download')
-  await d.locator('dialog a').click()
+  await d.locator('dialog').getByRole('link', {name:'下载原件'}).click()
   const report = await down
   assert.equal(await report.failure(), null)
   assert.equal(report.suggestedFilename(), 'test.png')

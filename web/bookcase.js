@@ -69,14 +69,18 @@ forms['book-ask'] = async (f) => {
 }
 
 export function overview(count) {
-  return `<header class="book-head"><h1>我的知识库</h1><div class="actions">
-    ${button('book-export',icon('download',16)+'导出')}
-    ${button('book-import','导入修订')}
+  return `<header class="book-head"><div class="row"><h1>文献资料</h1><span class="muted" id="library-count">${count} 份文档</span></div><div class="actions">
     ${button('book-note',icon('plus',16)+'写笔记')}
-    ${button('new-asset',icon('upload',16)+'上传文档','btn primary')}</div></header>
-    ${askBox()}
-    <div class="book-bar"><div class="row"><h2>文件</h2><span class="muted" id="library-count">${count} 份文档</span></div>
-    <a class="link" href="#knowledge/history">更新记录 ↗</a></div>`
+    ${button('new-asset',icon('upload',16)+'上传文档','btn primary')}</div></header>`
+}
+export function management() {
+  return `<div class="book-bar">
+    <details class="book-manage"><summary>资料管理</summary>
+      <div class="row"><a href="#knowledge/wiki">主题</a><a href="#knowledge/review">待审核</a>
+        <a href="#knowledge/history">更新记录</a>
+        ${button('book-export',icon('download',16)+'导出','btn small')}
+        ${button('book-import','导入修订','btn small')}</div>
+    </details></div>`
 }
 export function dropZone(blank) {
   return `<div id="book-drop" class="${blank ? 'blank' : ''}">${icon('upload',blank ? 28 : 17)}

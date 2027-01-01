@@ -11,7 +11,10 @@ run(async ({ d }) => {
     applies:'核对收件时', limits:'只核对清单',exceptions:'无',keywords:'收件核对、签发日期',source:'虚构笔记',
     review:true,confirmed:true,approved:true,patient_title:'收件提示',patient_source:'收件单',patient_body:release,
     request_id:'qa-initial'})
-  const home = () => d.goto(base+'/doctor#knowledge')
+  const home = async () => {
+    await d.goto(base+'/doctor#knowledge')
+    await d.locator('.book-manage summary').click()
+  }
   await home()
   await click(d,'导出')
   const next = d.waitForEvent('download')

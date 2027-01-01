@@ -10,6 +10,83 @@ from test_m2_m3 import BoundCase, PDF, SURVEY
 
 
 class Facts(BoundCase):
+    def test_journey_keeps_receipt_and_plan_states_separate(self):
+        self.write(self.create(), dict(answers={'q1': 0}))
+        self.act('public_reply', content='资料已收到', visible_to_patient=True)
+        self.act('schedule_next', due=day(2), content='核对原件')
+
+        def check(receipt, plan):
+            events = self.doctor('case-timeline?eid=' + str(self.eid))
+            submission, = [e for e in events if e['kind'] == '随访提交']
+            action, = [e for e in events if e['kind'] == '安排随访']
+            self.assertEqual(submission['receipt_state'], receipt)
+            self.assertEqual(action['status'], plan)
+            self.assertNotIn('receipt_state', action)
+            self.assertEqual(action['todo'], submission['todo'])
+
+        check('待反馈', '待发起')
+        self.act('contact_log', method='已电话联系')
+        check('待办结', '待发起')
+        self.act('complete')
+        check('已办结', '待发起')
+        self.doctor('end', dict(eid=self.eid, state='已完成'))
+        check('已办结', '已取消')
+
+    def test_recent_submissions_follow_the_answer_and_explicit_handoff(self):
+        self.write(self.create(), dict(answers={'q1': 0}))
+        data = dict(question='请核对周一交来的原件', summary='资料问题', confirmed=True, request_id='repeat')
+        self.consult('handoff', **data)
+        self.consult('handoff', **data)
+        handoff, answer = self.doctor('overview?eid=' + str(self.eid))['submissions']
+        self.assertEqual((handoff['kind'], handoff['summary'], handoff['task']), ('handoff', data['question'], None))
+        self.assertEqual((answer['kind'], answer['summary']), ('survey', '资料是否齐全？ · 齐全'))
+        events = self.doctor('case-timeline?eid=' + str(self.eid))
+        for fact, kind in [(handoff, '患者转交'), (answer, '随访提交')]:
+            event, = [x for x in events if x['kind'] == kind]
+            self.assertEqual((event['todo'], event['registered']), (fact['todo'], fact['at']))
+            self.assertIn(fact['summary'], event['content'])
+
+    def test_case_journey_is_scoped_to_the_selected_enrollment(self):
+        other = self.doctor('program-save', dict(title='另一项目', disease='演练',
+                            stages=[dict(title='第一阶段', body='另一版的阶段要求')]))
+        parallel = self.doctor('join', dict(other, member=1))['eid']
+        second, cookie = self.patient('小宁')
+        url = 'case-timeline?eid='
+        original = self.doctor('course-note', dict(eid=self.eid, content='当次确认',
+                               request_id='original', confirmed=True))
+        self.doctor('end', dict(eid=self.eid, state='已完成'))
+        again = self.doctor('join', dict(member=1, ref=self.plan['ref'], ver=self.plan['current']))['eid']
+        for eid, body in [(parallel, '另一项目记录'), (second, '另一人记录'), (again, '重入记录')]:
+            fields = dict(eid=eid, content=body, confirmed=True, request_id='case-' + str(eid))
+            self.doctor('course-note', dict(fields, source_document=original['id']), 404)
+            self.doctor('course-note', fields)
+            events = self.doctor(url + str(eid))
+            self.assertEqual([x['kind'] for x in events], ['随访记录', '入组'])
+            self.assertEqual(events[0]['content'], body)
+            self.assertEqual({x['eid'] for x in events}, {eid})
+        history = self.doctor(url + str(self.eid))
+        self.assertEqual({x['kind'] for x in history}, {'入组', '结案', '随访记录'})
+        self.assertEqual({x['eid'] for x in history}, {self.eid})
+        self.assertIn('当次确认', j(history))
+        self.assertEqual({x['eid'] for x in self.doctor('person?id=1')['timeline']},
+                         {self.eid, parallel, again})
+        self.call('/api/doctor/' + url + str(second), cookie=cookie, status=401)
+        server, other_doctor = self.start('qa-second-workspace')
+        self.call('/api/doctor/' + url + str(self.eid), cookie=self.doc, server=server, status=401)
+        self.call('/api/doctor/' + url + str(self.eid), cookie=other_doctor, server=server, status=404)
+        with closing(connect(server.db_path)) as c, c:
+            doctor = Scope(c, DOCTOR)
+            member = care.add_member(Scope(c, 'qa-family'), dict(name='小桥'))
+            twin = care.join(doctor, dict(member=member['id'], ref=self.plan['ref'], ver=self.plan['current']))
+            self.assertEqual(twin['eid'], self.eid)
+            care.confirm_note(doctor, dict(twin, content='另一工作库记录', confirmed=True, request_id='same-id'))
+        path = '/api/doctor/' + url + str(self.eid)
+        self.call(path, cookie=self.doc, server=server, status=401)
+        remote = self.call(path, cookie=other_doctor, server=server)[0]
+        self.assertIn('另一工作库记录', j(remote))
+        self.assertNotIn('当次确认', j(remote))
+        self.assertEqual(history, self.doctor(url + str(self.eid)))
+
     def test_personal_notes_and_values_are_not_legacy_records(self):
         self.doctor('metrics-save', dict(ref=self.plan['ref'], metrics=[
             dict(key='A', label='数值', unit='U', type='number', enabled=1, position=1)]))

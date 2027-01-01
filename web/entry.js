@@ -1,4 +1,4 @@
-import { esc } from './common.js'
+import { fileData, esc, watchVisible } from './common.js'
 import { taskBody, picker, attachments, monitorForm } from './patient-forms.js'
 import { icon } from './icons.js'
 import { conversation } from './consult.js'
@@ -229,13 +229,66 @@ async function task() {
   }
 }
 
+async function demoUpload() {
+  document.title = '随桥 · 补交报告'
+  main(`<section class="card status-panel"><h1>补交报告</h1>
+    <p>仅限虚构演示图片，请勿上传真实个人资料。图片可能交由已配置的模型识别。</p>
+    <label class="btn wide demo-picker">拍照或从相册选择
+      <input type="file" accept="image/*" aria-label="拍照或选择图片"></label>
+    <p class="demo-filename">每次一张，最大 20 MB</p>
+    <button class="btn primary wide" disabled>提交图片</button>${errorLine}</section>`, 'centered')
+  const input = root.querySelector('input')
+  const send = root.querySelector('button')
+  input.onchange = () => {
+    send.disabled = !input.files.length
+    root.querySelector('.demo-filename').textContent = input.files[0]?.name || '每次一张，最大 20 MB'
+  }
+  send.onclick = () => run(send, async () => {
+    let file = input.files[0]
+    send.textContent = '正在上传…'
+    try {
+      if (!/\.(png|jpe?g|webp)$/i.test(file.name)) {
+        const img = new Image()
+        img.src = URL.createObjectURL(file)
+        try {
+          await img.decode()
+          const canvas = document.createElement('canvas')
+          canvas.width = img.naturalWidth
+          canvas.height = img.naturalHeight
+          canvas.getContext('2d').drawImage(img,0,0)
+          const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.94))
+          if (!blob) throw new Error()
+          file = new File([blob],file.name+'.jpg')
+        } catch {
+          throw new Error('无法读取图片，请选择 PNG 或 JPEG')
+        } finally { URL.revokeObjectURL(img.src) }
+      }
+      await request('public/demo-upload', {token:location.pathname.split('/').pop(), ...await fileData(file)})
+      notice('报告已提交','电脑端助手将自动显示新资料，可以关闭此页。','check')
+    } finally { send.textContent = '提交图片' }
+  })
+}
+
 async function open() {
+  if (location.pathname.startsWith('/demo-upload/')) return demoUpload()
   if (taskPage) return task()
   if (!consult) return invite()
   const eid = new URLSearchParams(location.search).get('eid')
   const data = await request('consult/session' + (eid ? '?eid=' + encodeURIComponent(eid) : ''))
-  if (!data.projects) return notice(assistant, data.message, 'info', unbindButton)
-  clearFiles = conversation(data, { root, doctor, assistant, main, request, run, failure, unbind, dialog: confirmSheet, errorLine })
+  enter(data)
+}
+
+function enter(data) {
+  if (!data.projects) {
+    notice(assistant, data.message, 'info', unbindButton)
+    const panel = root.querySelector('.status-panel')
+    clearFiles = watchVisible(async () => {
+      const next = await request('consult/session?watch=1')
+      if (panel.isConnected && next.projects) enter(next)
+    }, failure, 4000).stop
+    return
+  }
+  clearFiles = conversation(data, { root, doctor, assistant, main, request, run, failure, unbind, dialog: confirmSheet, errorLine, enter })
 }
 
 root.onclick = event => {

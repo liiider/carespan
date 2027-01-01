@@ -386,7 +386,9 @@ export async function openDrawer(eid, cid = null) {
   $('#layer').innerHTML =
     `<button aria-label="收起对话" class="drawer-backdrop" data-act="drawer-close"></button>
  <aside class="patient-drawer" role="dialog" aria-label="个案助手" aria-modal="true">
- <header class="detail-head"><h1 id="drawer-title">AI 助手 · ${esc(e.name)} · ${esc(e.title)}</h1>
+ <header class="detail-head"><h1 id="drawer-title">AI 助手 · ${esc(e.name)} · ${esc(e.title)}
+   <small>入组 #${e.id} · 方案 v${e.ver} · ${esc(e.state)}
+   ${route()[0] === 'case' && +route()[1] === e.id ? '' : `　<a target="_blank" rel="noopener" href="#case/${e.id}">查看个案 ↗</a>`}</small></h1>
  ${e.state === '在管' ? button('new-chat', icon('plus', 16), 'plain', 'title="新建会话" aria-label="新建个案会话"') : ''}
  ${button('drawer-close', icon('close', 22), 'plain', 'title="收起（对话在后台继续）" aria-label="关闭个案助手"')}</header>${doctorMarkup(true)}</aside>`
   await mount($('.patient-drawer .doctor-conversation'), {

@@ -9,6 +9,7 @@ from unittest.mock import patch
 import care
 import chat
 import evidence
+import inbox
 import library
 import programs
 import records
@@ -42,6 +43,34 @@ class Episode(unittest.TestCase):
 
     def submit(self, tid):
         return care.submission(self.patient, {'id': tid, 'answers': {'q1': 1}})
+
+    def test_case_submissions_are_tasks_even_without_inbox_receipts(self):
+        def overview():
+            return care.overview(self.doc, {'eid': self.first})
+
+        tid = self.send(self.first)
+        self.assertEqual(overview()['submissions'], [])
+        self.submit(tid)
+        self.submit(self.send(self.join(self.b), title='另一项目'))
+        before = self.c.total_changes
+        data = overview()
+        self.assertEqual(len(data['submissions']), 1)
+        fact = data['submissions'][0]
+        self.assertEqual((fact['task'], fact['todo'], fact['at']), (tid, None, data['tasks'][0]['submitted']))
+        self.assertIn('旧选项乙', fact['summary'])
+        self.assertEqual(data['todos'], [])
+        self.assertEqual(len(data['documents']), 2)
+        self.assertEqual(self.c.total_changes, before)
+        self.assertNotIn('submissions', care.overview(self.patient, {'eid': self.first}))
+
+        other = self.send(self.first, title='新问卷')
+        self.submit(other)
+        receipt = inbox.enqueue(self.c, self.first, self.mid, 'task:' + str(other),
+                                '新问卷', '旧选项乙', ['随访提交'], task=other)
+        data = overview()
+        self.assertEqual([(x['task'], x['todo']) for x in data['submissions']], [(other, receipt), (tid, None)])
+        self.assertEqual(len(data['todos']), 1)
+        self.assertEqual([x['todo'] for x in data['course']['recent']], [receipt])
 
     def test_workbench_filters_by_active_enrollment_date_and_task(self):
         with self.assertRaises(Fault):

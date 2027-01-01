@@ -92,6 +92,7 @@ run(async ({ d }) => {
   await click(d, '确认补录')
   await d.locator('.document-text').filter({hasText:'已核对原件全篇'}).waitFor()
   await home()
+  await d.locator('.book-manage summary').click()
   await click(d, '导出')
   const file = d.waitForEvent('download')
   await d.locator('dialog a[download]').click()

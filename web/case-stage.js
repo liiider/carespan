@@ -1,6 +1,63 @@
-import { $, button, esc, field, forms, get, later, options, post, toast, values } from './ui.js'
+import { $, badge, button, esc, field, forms, get, later, options, post, toast, values } from './ui.js'
 
 const controllers = new WeakMap()
+
+const confirmation = data => data.documents.find(x =>
+  x.kind === '随访阶段' && x.category === '医生确认' && !x.superseded)
+
+// 旧推荐属于导入时的旅程。医生后来标记或撤回阶段时，不再把它们列入当前计划。
+const originalStage = data => data.enrollment.snapshot && data.enrollment.stage && !confirmation(data)
+export const decisionText = raw =>
+  esc(raw).replace(/\{\{muted\|([^|{}]+)\|[^{}]+\}\}/g, '<span class="muted">$1</span>')
+
+function recommendations(data) {
+  if (!data.decisions.length) return ''
+  return `<div class="case-recommendations">
+    <div class="row"><h3>历史推荐</h3>${badge(data.decisions.length)}<small>${esc(data.journey?.source || '历史记录')} · 仅保留依据数量</small></div>
+    <div class="decision-grid decision-head"><span>推荐决策</span><span>推荐原因</span><span>依据</span></div>
+    ${data.decisions.map(x => `<div class="decision-grid decision-row">
+      <div>${decisionText(x.title)}</div><div class="decision-reason">${decisionText(x.reason)}</div>
+      <div>${x.basis ? button('decision-basis', esc(x.basis), 'plain', `data-eid="${x.eid}" data-id="${x.id}"`) : ''}
+        <small>未关联依据档案</small></div></div>`).join('')}
+  </div>`
+}
+
+export function journeyContext(data) {
+  const { enrollment: e, journey: j } = data
+  const history = j?.version || j?.source || j?.note
+  return `<div class="journey-context">
+    <div>方案 v${e.ver}　·　当前阶段　${esc(e.stage_title || '未记录')}</div>
+    ${history ? `<div class="journey-step"><b>历史旅程 ${esc(j.version || '版本未记录')}</b>　${esc(j.source)}
+      <p>${esc(j.note)}</p><small>历史记录标注关键信息 ${j.key_info} 项、已溯源 ${j.traced} 项。未保存逐项引用。</small></div>` : ''}
+    ${!originalStage(data) ? recommendations(data) : ''}
+  </div>`
+}
+
+export function stagePlan(data) {
+  const e = data.enrollment
+  const stage = data.stages.find(x => x.position === e.stage)
+  const body = stage?.body?.trim()
+  const text = `<p class="stage-excerpt">${esc(body)}</p>`
+  const requirements = body && (body.length > 150 || body.split('\n').length > 3)
+    ? `<details><summary>展开本阶段要求</summary>${text}</details>` : text
+  const last = confirmation(data)
+  const source = last ? `<span>${e.stage ? '医生确认' : '医生已撤回'} · ${esc(last.occurred)}</span>
+    ${button('source-doc', '查看依据', 'plain', `data-id="${last.id}" data-eid="${e.id}"`)}`
+    : e.stage ? '历史标记 · 无医生确认记录' : ''
+  const plans = data.course.plans.map(x => `<p><b>${esc(x.due)}</b>　${esc(x.content)}</p>`).join('')
+  return `<section class="stage-plan">
+    <div class="between"><h2>当前阶段计划</h2><div class="row stage-origin">${source}</div></div>
+    <div class="plan-columns"><div>
+      <h3>方案要求 · v${e.ver}　${stage ? `<a target="_blank" rel="noopener" href="#program/${esc(e.program)}/full/${e.ver}-${stage.position}">阶段原文 ↗</a>` : ''}</h3>
+      ${body ? requirements :
+        `<p class="muted">${!e.stage ? '阶段未记录，暂无阶段计划' : stage ? '本阶段没有补充说明' : '未找到本版阶段原文'}</p>`}
+    </div><div class="personal-plan"><h3>个人随访安排</h3>
+      ${plans || '<p class="muted">暂未安排</p>'}
+      ${!plans && data.journey?.plan ? `<p class="muted">历史旅程安排　${esc(data.journey.plan)}</p>` : ''}
+    </div></div>
+    ${originalStage(data) ? recommendations(data) : ''}
+  </section>`
+}
 
 export function stagePicker(data, total) {
   const e = data.enrollment
@@ -42,7 +99,7 @@ export function bindStage(data, after) {
   const root = $('.case-stage')
   if (!root) return
   const e = data.enrollment
-  const last = data.documents.find(x => x.kind === '随访阶段' && !x.superseded)
+  const last = confirmation(data)
   root.ontoggle = () => {
     if (!root.open || $('.stage-editor', root).childElementCount) return
     $('.stage-editor', root).innerHTML = editor(data, last)

@@ -4,6 +4,7 @@ import {
 import { filePath, fileLabel, readingInfo } from './file-links.js'
 import { bindReuse } from './reuse.js'
 import { bindComparison } from './comparison.js'
+import { caseSource, preview } from './records.js'
 
 const instances = new WeakMap()
 const instance = el => instances.get(el.closest('.assist'))
@@ -36,9 +37,13 @@ function sourceList(data, label = '') {
     </div></template></details>`
 }
 
-function facts(c) {
+export function todoFacts({ course: c, eid }) {
+  const source = x => {
+    const file = c.reports.find(r => r.id === x.document)?.file
+    return file ? preview(file, '档案 ' + x.document + ' 原件') : caseSource(eid, x.document, x.todo)
+  }
   const changes = c.changes.slice(0, 3).map(v => {
-    const point = x => `${fmt(x.observed)}　${esc(x.value ?? '未测')} ${esc(v.unit)} · ${esc(x.category)}${x.document ? ' · 档案 ' + x.document : ' · 回执 ' + x.todo}`
+    const point = x => `${fmt(x.observed)}　${esc(x.value ?? '未测')} ${esc(v.unit)} · ${esc(x.category)} · ${source(x)}`
     return `<p><strong>${esc(v.label)}</strong><br>${v.previous ? point(v.previous) + '<br>→ ' : ''}${point(v.current)}</p>`
   })
   const previous = c.recent.find(x => x.todo !== c.focus?.todo)
@@ -47,11 +52,11 @@ function facts(c) {
   return `<div class="assist-facts">
     <h3>${c.changes.some(v => v.previous) || previous ? '上次以来' : '近期记录'}</h3>
     ${changes.join('')}
-    ${previous ? `<p>回执 ${previous.todo} · ${fmt(previous.created)}　${esc((previous.question || previous.summary || previous.title).slice(0, 130))}</p>` : ''}
-    ${note ? `<p>${esc(note.category || '待核对')} · 档案 ${note.id}　${esc(note.content.slice(0, 160))}</p>` : ''}
+    ${previous ? `<p>${source(previous)} · ${fmt(previous.created)}　${esc((previous.question || previous.summary || previous.title).slice(0, 130))}</p>` : ''}
+    ${note ? `<p>${esc(note.category || '待核对')} · ${caseSource(eid, note.id)}　${esc(note.content.slice(0, 160))}</p>` : ''}
     ${!previous && !note && !changes.length ? '<p class="muted">缺少可对照的上次记录</p>' : ''}
     ${reply ? `<p>本次已公开　${esc(reply.content.slice(0, 140))}</p>` : ''}
-    ${c.missing.slice(0, 3).map(x => `<p class="needs-check">待核实　${esc(x.text)}${x.document ? ' · 档案 ' + x.document : ''}</p>`).join('')}
+    ${c.missing.slice(0, 3).map(x => `<p class="needs-check">待核实　${esc(x.text)}${x.document || x.todo ? ' · ' + source(x) : ''}</p>`).join('')}
     <p>待处理 ${c.open.length} 项　待患者提交 ${c.pending.length} 项</p>
     <p>下一步　${c.plans.map(p => p.due + ' ' + esc(p.content)).join('、') || '暂未安排'}</p></div>`
 }
@@ -78,8 +83,6 @@ export function assistPanel(course, e, todo) {
     <div class="draft-content" hidden></div>
   </section>`
 }
-
-export function todoFacts(course) { return facts(course) }
 
 function viewDraft(d) {
   const applied = part => d.uses.find(x => x.part === part)
@@ -215,16 +218,26 @@ async function openDraft(s, id) {
   })
 }
 
-export function refreshAssistContext(host) {
+export function refreshAssistContext(host, { fresh, reason = '随访阶段' } = {}) {
   const s = instances.get(host)
   if (!s) return
+  if (fresh && !s.draft) {
+    const menu = $('[data-target]', host)
+    const next = $('[data-target]', fresh)
+    if (next) {
+      if (menu && Array.from(next.options).some(o => o.value === menu.value)) next.value = menu.value
+      next.onchange = s.load
+      if (menu) menu.replaceWith(next)
+      else $('.assist-tools strong', host)?.after(next)
+    }
+  }
   s.load()
   if (!s.draft || s.draft.stale) return
   // 保留正在编辑的文字，阻止把旧版依据对应的预览当成新草稿使用。
   const draft = $('.draft-review', host)
   if (!draft) return
   if (!$('.context-changed', draft)) {
-    draft.insertAdjacentHTML('afterbegin', '<p class="needs-check context-changed">随访阶段已更新。已保留当前文字供核对，请重新起草。</p>')
+    draft.insertAdjacentHTML('afterbegin', `<p class="needs-check context-changed">${esc(reason)}已更新。已保留当前文字供核对，请重新起草。</p>`)
   }
   $('.draft-confirm', draft).hidden = true
   for (const el of draft.querySelectorAll('button:not([data-act="hide-draft"]), input, select')) el.disabled = true

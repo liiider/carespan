@@ -6,6 +6,9 @@
 .book-head { margin-bottom:20px; }
 .book-bar { margin:28px 0 12px; }
 .book-bar h2 { font-size:18px; }
+.book-manage { font-size:13px; }
+.book-manage summary { color:var(--dark); font-weight:500; text-align:right; }
+.book-manage .row { margin-top:10px; gap:14px; flex-wrap:wrap; }
 .bookcase { max-width:1260px; }
 #book-ask {
   background:var(--paper); padding:17px 20px; border:1px solid var(--line-strong);
@@ -127,6 +130,7 @@ a.wiki-name:hover { text-decoration:underline; }
 }
 @media (max-width:700px) {
   .library-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .library-tabs:has(> a:nth-child(4):last-child) { grid-template-columns:1fr 1fr 1.2fr 1.7fr; }
   .library-tabs a { font-size:12px; min-height:38px; padding-inline:3px; }
   .library-tabs a span { display:none; }
   .wiki .book-head .actions { width:auto; }

@@ -1,4 +1,4 @@
-import { $, badge, button, dialog, empty, esc, fmtDate, get, icon, searchBox, state } from './ui.js'
+import { $, badge, button, empty, esc, fmtDate, get, icon, searchBox, state, watchCare, invalidateCare } from './ui.js'
 import { launch } from './followup.js'
 import { todoRow } from './inbox.js'
 import { applications } from './invites.js'
@@ -19,19 +19,15 @@ const chips = {
   需跟进: x => x.reminder,
 }
 
-// 只在到达下一个时限或跨日时重查。待办、设置和人工录入窗口保持原样。
+// 到期或跨日没有数据库写入，主动让本页的版本失效。
 function revisitAtDue(current, today, todos) {
   clearTimeout(reminderTimer)
   const localTime = x => Date.parse(x.replace(' ', 'T') + '+08:00')
   const midnight = localTime(today + 'T00:00:00') + 86400000
   const next = todos.reduce((t, x) => x.remind_at ? Math.min(t, localTime(x.remind_at)) : t, midnight)
-  function check() {
-    if (!current() || !$('.workbench')) return
-    if (document.hidden || dialog.open || document.activeElement?.matches('input, textarea, select')) {
-      reminderTimer = setTimeout(check, 15000)
-    } else state.render()
-  }
-  reminderTimer = setTimeout(check, Math.max(5000, next - Date.now() + 500))
+  reminderTimer = setTimeout(() => {
+    if (current()) invalidateCare()
+  }, Math.max(5000, next - Date.now() + 500))
 }
 
 function planRow(x) {
@@ -56,8 +52,33 @@ function row(t) {
 }
 
 export async function workbench(current, frame) {
-  const { today, tasks, upcoming, invites, todos, due_plans, counts } = await get('workbench')
+  const read = () => get('workbench')
+  const data = await read()
   if (!current()) return
+  frame('workbench', `<section class="catalog workbench">
+    <header class="between follow-header"><div>
+      <h1>今日工作台</h1><p></p>
+    </div><div class="row bench-actions">${button('consult-copy', icon('assistant', 16) + '复制咨询地址')}${launch()}</div></header>
+    <div class="follow-counters" role="group" aria-label="按随访状态筛选"></div>
+    <section class="card follow-list">
+      <div class="follow-tools"><div class="row"><h2 id="follow-heading"></h2>
+        <div class="todo-filter" role="group" aria-label="待办筛选"></div></div>
+        ${searchBox('follow-search', '姓名、编号、方案、任务或状态', search)}
+      </div>
+      <div class="follow-history">
+        <label>日期 <input type="date" aria-label="按事项日期筛选" value="${esc(onDate)}"></label>
+      </div>
+      <div id="follow-results"></div>
+      <footer class="follow-footer"><span id="follow-count" role="status"></span></footer>
+    </section>
+  </section>`, 'scroll-pane')
+  const paint = next => updateWorkbench(next, current)
+  paint(data)
+  watchCare($('.workbench'), data, read, paint)
+}
+
+function updateWorkbench({ today, tasks, upcoming, invites, todos, due_plans, counts }, current) {
+  state.today = today
   const since = new Date(today)
   since.setUTCDate(since.getUTCDate() - 6)
   const cutoff = since.toISOString().slice(0, 10)
@@ -79,34 +100,18 @@ export async function workbench(current, frame) {
   const counters = Object.entries(groups).slice(0, 4).map(([key, [label, items]]) =>
     `<button type="button" class="card follow-counter" data-filter="${key}">
       <span>${label}</span><strong>${items.length}</strong></button>`)
-  frame('workbench', `<section class="catalog workbench">
-    <header class="between follow-header"><div>
-      <h1>今日工作台</h1><p>${today.slice(0, 4)}年${fmtDate(today, true)}</p>
-    </div><div class="row bench-actions">${button('consult-copy', icon('assistant', 16) + '复制咨询地址')}${launch()}</div></header>
-    ${applications(invites)}
-    <div class="follow-counters" role="group" aria-label="按随访状态筛选">${counters.join('')}</div>
-    <section class="card follow-list">
-      <div class="follow-tools"><div class="row"><h2 id="follow-heading"></h2>
-        <div class="todo-filter" role="group" aria-label="待办筛选">${visibleChips.map(k =>
-          `<button type="button" data-chip="${k}">${k}${k === '需跟进' ? ' ' + counts.应跟进数 : k === '待反馈' ? ' ' + counts.待反馈数 : ''}</button>`).join('')}</div></div>
-        ${searchBox('follow-search', '姓名、编号、方案、任务或状态', search)}
-      </div>
-      <div class="follow-history">
-        <label>日期 <input type="date" aria-label="按事项日期筛选" value="${esc(onDate)}"></label>
-        ${waiting.length ? `<button type="button" data-filter="outstanding">患者全部待交 <strong>${counts.患者待提交数}</strong></button>` : ''}
-        <button type="button" data-filter="submitted">近七天办结 <strong>${groups.submitted[1].length}</strong></button>
-        ${groups.previous[1].length ? `<button type="button" data-filter="previous">历史提交 ${groups.previous[1].length}</button>` : ''}
-      </div>
-      <div id="follow-results"></div>
-      <footer class="follow-footer"><span id="follow-count" role="status"></span></footer>
-    </section>
-  </section>`, 'scroll-pane')
-
-  $('.workbench').addEventListener('todo-read', ({ detail }) => {
-    const item = todos.find(x => x.id === detail.id)
-    if (item) item.read_at = detail.read_at
-    update()
-  })
+  $('.follow-header p').textContent = today.slice(0, 4) + '年' + fmtDate(today, true)
+  $('.workbench .applications')?.remove()
+  $('.follow-header').insertAdjacentHTML('afterend', applications(invites))
+  $('.follow-counters').innerHTML = counters.join('')
+  $('.todo-filter').innerHTML = visibleChips.map(k =>
+    `<button type="button" data-chip="${k}">${k}${k === '需跟进' ? ' ' + counts.应跟进数 : k === '待反馈' ? ' ' + counts.待反馈数 : ''}</button>`).join('')
+  const history = $('.follow-history')
+  for (const b of history.querySelectorAll('button')) b.remove()
+  history.insertAdjacentHTML('beforeend', `
+    ${waiting.length ? `<button type="button" data-filter="outstanding">患者全部待交 <strong>${counts.患者待提交数}</strong></button>` : ''}
+    <button type="button" data-filter="submitted">近七天办结 <strong>${groups.submitted[1].length}</strong></button>
+    ${groups.previous[1].length ? `<button type="button" data-filter="previous">历史提交 ${groups.previous[1].length}</button>` : ''}`)
   const filters = document.querySelectorAll('.workbench [data-filter]')
   const buttons = document.querySelectorAll('.todo-filter button')
   const input = $('#follow-search')

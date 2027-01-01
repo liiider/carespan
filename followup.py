@@ -228,6 +228,14 @@ def selected_files(d):
     return ids
 
 
+def archive_report(c, eid, item, author, task, occurred=None):
+    aid = c.execute("""INSERT INTO attachment(owner,eid,name,mime,body,created) VALUES(?,?,?,?,?,?)""",
+                    (author, eid, item['name'], item['mime'], item['body'], stamp())).lastrowid
+    doc = care.record(c, eid, '报告', item['name'], '患者上传报告', task=task, file=aid)
+    course.describe(c, eid, doc, occurred, '原始资料', '患者', basis='患者上传，内容未解析')
+    return aid
+
+
 def promote(c, owner, files, author, *, task=None, dates=None):
     saved = []
     eid = owner[3]
@@ -237,10 +245,7 @@ def promote(c, owner, files, author, *, task=None, dates=None):
         item = one(c, f"""SELECT name,mime,body FROM staged_file WHERE {OWNER}
                        AND id=? AND consumed=0 AND expires>?""", *owner, fid, stamp())
         require(item, '附件不可用，请重新上传')
-        aid = c.execute("""INSERT INTO attachment(owner,eid,name,mime,body,created) VALUES(?,?,?,?,?,?)""",
-                        (author, eid, item['name'], item['mime'], item['body'], stamp())).lastrowid
-        doc = care.record(c, eid, '报告', item['name'], '患者上传报告', task=task, file=aid)
-        course.describe(c, eid, doc, occurred, '原始资料', '患者', basis='患者上传，内容未解析')
+        aid = archive_report(c, eid, item, author, task, occurred)
         saved.append(aid)
         c.execute("UPDATE staged_file SET consumed=1,body=X'' WHERE id=?", (fid,))
     if owner[0] == 'task_link':

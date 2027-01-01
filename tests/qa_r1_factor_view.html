@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>随桥 · R1 六场景五组对照</title>
+<style>
+:root{color-scheme:light;--ink:#142335;--main:#0b57be;--blue:#0a61ce;--hover:#edf5ff;--pale:#f3f7fb;--line:#dfe6ef;--mute:#52647a;--good:#066b51;--amber:#975300;--red:#ae2635;--card:#fff;--r:14px;--mono:"SF Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.57 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:#f4f6f9;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+button,select,input{font:inherit;color:inherit;cursor:pointer}
+button{border:0;background:none;padding:0;text-align:inherit;line-height:1.4}
+button:hover{color:var(--main)}
+button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #4588f0;outline-offset:2px}
+a,button.link{color:var(--main);text-decoration:none}
+a:hover,button.link:hover{text-decoration:underline}
+h1,h2,h3,p,pre{margin:0}
+h1{font-size:25px;line-height:1.4;letter-spacing:-.4px}
+h2{font-size:17px;line-height:1.5}h3{font-size:14px}
+input{accent-color:var(--main)}
+small,.small{font-size:12px;color:var(--mute)}
+svg{flex:none;display:inline-block;vertical-align:middle}
+code,.mono{font:12px/1.5 var(--mono)}
+.bar,.between,.center,.brand,.actions,.groupname,.options,.legend{display:flex;align-items:center;gap:9px}
+.bar,.between,.actions,.legend,.options{flex-wrap:wrap}
+.between{justify-content:space-between}
+.center{justify-content:center}
+.wrap{max-width:1510px;margin:0 auto;width:100%;padding:0 clamp(18px,3.4vw,54px)}
+.top{background:#fff;border-bottom:1px solid var(--line)}
+.toprow{min-height:60px;gap:16px}
+.brand{font-size:18px;font-weight:650;gap:8px;white-space:nowrap}
+.brand small{font-size:13px;font-weight:560;letter-spacing:-.15px}
+.brand svg{background:#0d68ce;color:white;border-radius:9px}
+.product{border-left:1px solid #cfd9e4;padding-left:16px;font-weight:510;font-size:14px}
+.grow{flex:1;min-width:0}
+.action,.ghost{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:13px;padding:7px 12px;font-weight:500;white-space:nowrap}
+.action:hover,.ghost:hover{background:var(--hover);color:var(--main);border-color:#bad5fb}
+.primary{background:var(--blue);color:white;border-color:var(--blue)}
+.chip,.pill,.boxid{font-size:12px;display:inline-flex;gap:4px;align-items:center;padding:3px 8px;font-weight:560;border-radius:6px;line-height:1.55;white-space:nowrap}
+.chip{background:#edf2f7;color:#45566f}
+.pill,.blue{color:var(--main);background:#e8f2ff}.good{color:var(--good);background:#e2f5ee}
+.amber{color:var(--amber);background:#fff2dc}.bad{color:var(--red);background:#ffebed}
+.gray{color:#506077;background:#edf1f6}
+.nav{display:flex;gap:24px;overflow:auto;scrollbar-width:none}
+.nav button,.viewtab button{display:flex;align-items:center;justify-content:center;white-space:nowrap;gap:7px;color:var(--mute);position:relative;min-height:46px}
+.nav button.on,.viewtab button.on{font-weight:600;color:var(--blue)}
+.nav button.on:after,.viewtab button.on:after{position:absolute;bottom:0;left:0;right:0;height:3px;border-radius:3px 3px 0 0;background:var(--blue);content:""}
+.nav button:hover,.viewtab button:hover{color:var(--blue)}
+.num{font-weight:570;font-size:12px;opacity:.82}
+main{padding-top:22px;padding-bottom:32px}
+.intro{margin:0 0 18px;gap:12px;align-items:flex-start}
+.intro p{margin-top:6px;color:var(--mute);font-size:13px}
+.card{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 2px 5px #11263c03}
+.pad{padding:18px 21px}
+.link{color:var(--main);font-size:13px}
+.legend{font-size:12px;color:var(--mute);gap:13px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block;flex:none}
+.dot.bad{background:var(--red)}.dot.good{background:var(--good)}.dot.amber{background:#c88021}.dot.blue{background:var(--blue)}
+.overbar{padding:14px 18px;gap:12px}
+.tablewrap{overflow:auto;border-radius:0 0 var(--r) var(--r)}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;text-align:left}
+td,th{border-top:1px solid var(--line);padding:11px 12px;vertical-align:middle}
+th{font-weight:550;color:#41516a;background:#f7f9fc;font-size:12px}
+.groupname{font-size:14px;gap:8px;font-weight:600;color:var(--ink)}
+.boxid{font-family:var(--mono);font-size:13px;min-width:25px;text-align:center;justify-content:center;flex:none}
+.gA{background:#e9edf3;color:#435675}
+.gB{background:#e6effe;color:#064c9d}
+.gC{background:#e6f5fc;color:#06618c}
+.gD{background:#e7eeff;color:#414ba8}
+.gE{background:#dff4ee;color:#086353}
+.matrix{table-layout:fixed}
+.matrix th{padding:12px 13px}
+.matrix th:first-child{width:16%;padding-left:19px}
+.matrix td{padding:0}
+.matrix small{display:block;font-weight:400;margin-top:4px}
+.matrix td button{padding:12px;width:100%;min-height:55px;display:flex;align-items:center;justify-content:space-between;gap:5px}
+.matrix td:first-child button{padding-left:19px;justify-content:flex-start;font-size:14px;gap:9px}
+.matrix tr:hover td{background:#fafcff}
+.matrix td button:hover{background:#eff6ff}
+.matrix .clock{font-weight:500;font-size:14px;white-space:nowrap}
+.matrix tfoot td{background:#f8fafc;padding:11px 13px;font-weight:520}
+.matrix tfoot td:first-child{padding-left:19px}
+.multiline{display:grid;gap:3px}
+.quicklinks{display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:16px}
+.quick{padding:15px 17px;line-height:1.6}
+.quick strong{font-size:14px}
+.quick p{font-size:13px;color:var(--mute);margin-top:6px}
+.quick:hover{border-color:#a9c9ef}
+.foot{font-size:12px;color:var(--mute);margin-top:14px;line-height:1.72}
+
+.casehead{display:grid;gap:8px;margin-bottom:13px}
+.casehead h1 b{color:var(--mute);font-size:19px;font-weight:540;margin-right:9px}
+.details{font-size:13px;color:var(--mute)}
+.question{background:#e9f0f8;border-radius:9px;padding:10px 14px;line-height:1.62;margin:3px 0 0;display:flex;gap:14px}
+.question span{flex:none;color:#485c75;font-size:13px;padding:1px 0}
+.question strong{font-weight:560;font-size:15px}
+.control{margin-bottom:13px}
+.segments{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.segments button{font-size:13px;background:#fff;color:#51657c;border:1px solid var(--line);padding:6px 11px;border-radius:8px;white-space:nowrap}
+.segments button.on{border-color:#96bef2;background:#eaf3ff;color:#0f56af;font-weight:570}
+.segments button:hover{color:var(--main);border-color:#aecbf0}
+.picker{display:flex;gap:8px;align-items:center}
+.picker select,select.compact{font-size:13px;background:white;border:1px solid #d3dfea;border-radius:7px;padding:6px 9px;max-width:180px}
+.swap{padding:6px}
+.tabs{border-bottom:1px solid #d8e0eb;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.viewtab{display:flex;gap:23px;overflow:auto;scrollbar-width:none}
+.viewtab button{min-height:40px}
+.viewtab button.on:after{height:2px}
+.switch{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:var(--mute);font-size:13px;cursor:pointer}
+.contextnote{display:flex;justify-content:space-between;gap:9px;align-items:center;flex-wrap:wrap;color:var(--mute);font-size:13px;padding:12px 1px}
+.delta{display:flex;align-items:center;gap:13px;font-size:12px}
+.delta b{font-size:13px;color:#263c57;font-weight:600}
+.double{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
+.sheethead{display:grid;gap:9px;padding:15px 19px 12px;border-bottom:1px solid var(--line)}
+.sheethead .groupname{font-size:16px}
+.sheethead .boxid{font-size:15px;padding:4px 9px}
+.measure{display:flex;gap:7px 16px;align-items:center;color:var(--mute);font-size:12px;flex-wrap:wrap}
+.measure b{font-size:13px;color:var(--ink);font-weight:560}
+.measure .long{color:var(--amber)}
+.bodypad{padding:16px 19px}
+.notice{border-radius:9px;padding:10px 13px;font-size:13px;line-height:1.7;margin-bottom:13px}
+.notice.neutral{background:var(--pale);color:#3d536c}
+.rawout{white-space:pre-wrap;font-size:15px;line-height:1.76;tab-size:2;overflow-wrap:anywhere}
+.rawout span strong{font-weight:610}
+.rawout .cite,.sourcechip,.idtext{font:600 12px/1.45 var(--mono);display:inline-flex;align-items:center;justify-content:center;border-radius:5px;padding:2px 6px;background:var(--hover);color:var(--main);vertical-align:baseline}
+.cite:hover,.sourcechip:hover{background:#d9eaff}
+.cite.invalid,.sourcechip.invalid{background:#fff0ee;color:var(--red);text-decoration:underline wavy}
+.refline{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:7px}
+.rawlabel{color:#445a76;font-size:12px;font-weight:570;letter-spacing:.1px}
+.labelrow{margin:0 0 10px}
+.part{padding:11px 0;line-height:1.7;border-bottom:1px solid #edf1f5}
+.part:last-child{border-bottom:none;padding-bottom:0}
+.part p{font-size:15px;white-space:pre-wrap}
+.part .pill{font-size:11px;background:#eff4f9;color:var(--mute);margin-right:7px}
+.part.reply{padding:12px 14px;border-radius:9px;background:#f1f6fb;border-bottom:none;margin-bottom:7px}
+.reply .rawlabel{display:block;margin-bottom:6px}
+.mono-box{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7fa;border-radius:8px;color:#26374b;font:12px/1.64 var(--mono);padding:13px;max-width:100%;word-break:break-word}
+hr{border:none;border-top:1px solid var(--line);margin:14px 0}
+.review{border-top:1px solid var(--line);background:#fbfcfe;border-radius:0 0 var(--r) var(--r);padding:14px 19px}
+.review p{font-size:13px;line-height:1.72;margin:7px 0;color:#3a526b}
+.check{border-top:1px solid #e7edf4;margin-top:10px;padding-top:8px}
+.check .refline{margin-top:2px}
+.check p{margin:5px 0 0;font-size:13px;line-height:1.68}
+.proofs{background:var(--pale);padding:12px 13px;border-radius:9px;margin-top:16px}
+.proofs .refline{margin-top:8px}
+details{margin-top:12px}
+summary{font-weight:550;font-size:13px;cursor:pointer;color:var(--main);padding:4px 0}
+summary+*{margin-top:8px}
+.hidden-notes .review,.hidden-notes [data-assess],.hidden-notes .observation{display:none}
+.observation{margin:15px 0 0;background:#eaf1fa;color:#2d4664;padding:13px 16px;border-radius:10px;font-size:13px;line-height:1.8}
+.observation b{color:var(--main);margin-right:9px}
+
+.stack{display:grid;gap:13px}
+.reading{margin:0;white-space:pre-wrap;line-height:1.8;color:#24374d}
+h3.label{margin-bottom:8px}
+.input-title{font-size:13px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:9px;color:#394e68}
+.noteplus{background:#e6f6ed;color:#16593e;padding:5px 3px;border-radius:4px}
+.segment{background:var(--pale);border-radius:9px;padding:12px 14px;font-size:13px}
+.segment .reading{margin-top:5px}
+.sources{display:grid;gap:8px}
+.src{display:block;min-width:0;width:100%;padding:11px 13px;border-radius:8px;border:1px solid var(--line);background:white}
+.src:hover{border-color:#90c0ed;background:#f8fbff}
+.src .text{margin:6px 0 0;white-space:pre-wrap;font-size:13px;line-height:1.7}
+.src .t{font-size:12px;color:var(--mute)}
+.src.removed{background:#fff8ec;border-color:#f4e1b7}
+.src .tag{color:var(--main);font-size:12px}
+.src .tag.loss{color:var(--amber)}
+.evidence th,.evidence td{text-align:center;padding:10px}
+.evidence td:first-child,.evidence th:first-child{width:65%;text-align:left;padding-left:17px}
+.evidence .hit{font-weight:600;font-size:12px;color:var(--blue)}
+.evidence tbody tr:hover{background:#f7fafc}
+.evidence .line{width:100%}
+.evidence .line p{margin-top:4px;font-size:13px;line-height:1.65}
+.evidence .line .small{font-weight:560}
+.sourcefilter{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sourcefilter button{padding:5px 10px;background:#f1f4f8;border-radius:7px;color:#51647a;font-size:12px}
+.sourcefilter button.on{color:var(--main);background:#e2effe;font-weight:600}
+.timelist .total{font-weight:620}
+.route{height:7px;width:100%;background:#e7edf5;border-radius:10px;display:flex;overflow:hidden}
+.route i{background:#4e86ce;height:100%}
+.route i+ i{background:#8bc8dc}
+td.current,th.current{background:#eef6ff}
+.readme h3{margin:12px 0 5px}
+.timingrow{display:flex;gap:10px;align-items:center}
+.timingrow .route{width:92px}
+dialog{max-width:min(700px,96vw);width:100%;color:var(--ink);padding:0;border-radius:16px;max-height:93dvh;border:1px solid var(--line);box-shadow:0 22px 90px #001b3a35}
+dialog[open]{display:flex;flex-direction:column}
+dialog::backdrop{background:#12243940;backdrop-filter:blur(2px)}
+.modalhead{border-bottom:1px solid var(--line);padding:13px 18px;flex:none}
+.modalbody{padding:17px 20px 20px;overflow:auto;min-height:0;overscroll-behavior:contain}
+.doctitle{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:12px 0 8px}
+.img{position:relative;line-height:0;border-radius:8px;border:1px solid #d9e3ee;overflow:hidden}
+.img img{width:100%;height:auto}
+.highlight{position:absolute;border:2px solid #1870d7;border-radius:4px;background:#157def18;box-shadow:0 0 1px 1px #fff7 inset}
+.bodytext{font-size:16px;line-height:1.74;white-space:pre-wrap}
+.context{background:var(--pale);color:#354a67;font-size:13px;line-height:1.7;padding:12px 14px;border-radius:8px}
+.docs .small{margin-top:6px}
+.pile+.pile{border-top:1px solid var(--line);padding-top:15px}
+.hidden,[hidden]{display:none!important}
+
+@media(min-width:1201px){.matrix td button{padding:14px 16px}.matrix th{padding:13px 16px}.matrix tfoot td{padding:12px 16px}}
+@media(max-width:1190px){
+ .wrap{padding:0 22px}.matrix th{padding:10px 7px}
+ .matrix td button,.matrix tfoot td{padding:10px 7px}
+ .matrix .pill{padding:3px 6px}.groupname{gap:5px}.matrix .groupname{font-size:13px}
+ .matrix .clock{font-size:13px}.nav{gap:19px}.sheethead{padding:12px 14px}
+ .bodypad,.review{padding:14px}.double{gap:12px}
+ .legend{gap:9px}.quicklinks{gap:11px}
+}
+@media(max-width:980px){
+ .matrix{min-width:890px}.wide{display:none!important}
+ .nav{gap:16px}.toprow{min-height:52px;gap:10px}
+ .intro{margin-bottom:13px}.product{padding-left:10px}
+ .quicklinks{grid-template-columns:1fr}
+ .double{gap:10px}.timelist{min-width:810px}
+ .evidence th,.evidence td{padding:9px}.viewtab{gap:16px}
+}
+.mobonly{display:none}
+@media(max-width:760px){
+ .wrap{padding:0 12px}.toprow .brand small,.product{display:none}
+ .appname{font-size:14px}.brand{font-size:16px}.brand svg{width:26px;height:26px}
+ .nav button{min-height:41px;font-size:13px}.nav{gap:18px}
+ .desktop{display:none!important}.mobonly{display:block}
+ main{padding-top:15px}h1{font-size:21px}h2{font-size:16px}
+ .pad{padding:13px 14px}.bar,.between,.actions{gap:7px}
+ .legend{font-size:11px;gap:7px}.tablewrap{border-radius:9px}
+ .overbar{padding:13px}.actions .action{font-size:12px}
+ .quick{padding:13px 14px}.casehead{gap:6px}
+ .details{font-size:12px}.question{display:block;padding:10px 12px}.question strong{margin-top:3px;display:block;font-size:14px}
+ .segments{flex-wrap:nowrap;overflow:auto;width:100%;scrollbar-width:none}
+ .segments button{font-size:12px;padding:6px 9px}.options{min-width:0}
+ .control{margin-bottom:8px}.picker{width:100%;justify-content:space-between;gap:4px}
+ .picker select{font-size:12px;max-width:43%;flex:1;padding:7px 5px}
+ .tabs{display:block}.viewtab{gap:18px;scrollbar-width:none}.viewtab button{font-size:13px}
+ .switch{font-size:12px}.delta{font-size:12px;gap:8px;flex-wrap:wrap}
+ .contextnote{font-size:12px;gap:5px;padding:10px 0}
+ .double{grid-template-columns:1fr;gap:14px}.rawout,.part p{font-size:14px}
+ .evidence td:first-child,.evidence th:first-child{width:60%;padding-left:10px}
+ .evidence td,.evidence th{padding:7px 4px;font-size:12px}
+ .evidence .line .small{font-size:11px}
+ .bodytext{font-size:15px}.modalhead{padding:10px 13px}.modalbody{padding:14px}
+ .matrixm{padding:0 13px}.matcase{padding:12px 0;border-top:1px solid var(--line)}
+ .matcase .row{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin-top:9px}
+ .matcase .row button{display:grid;justify-items:center;padding:6px 0;gap:5px;border-radius:8px;background:#f6f8fb}
+ .matcase .row .pill{font-size:11px;padding:2px 4px}.matcase .row .clock{font-size:12px}
+ .matcase .row button:hover{background:var(--hover)}
+ .note-sm{font-size:12px;color:var(--mute);line-height:1.75}
+ .inline-summary{display:grid;gap:6px;padding:12px;background:#f6f9fc;border-radius:10px}
+ .inline-summary .between{font-size:12px}
+ .jumpcell{color:var(--main);font-size:12px}
+}
+@media(max-width:380px){
+ .viewtab{gap:14px}.matrixm{padding:0 8px}.matcase .row{gap:3px}
+ .matcase .row .pill{font-size:10px;padding:1px 2px}
+ .toprow .chip,.extrasmall{display:none}.action{padding:6px 9px}
+ .picker select{max-width:42%}.question{font-size:13px}
+ .sheethead .groupname{font-size:15px}.bodypad,.review{padding:12px}
+ .evidence th,.evidence td{font-size:11px}.evidence .hit{font-size:11px}
+}
+@media print{
+ .top,.control,.tabs,.actions,.segments,.mobonly,.quicklinks,.jumpcell{display:none!important}
+ body{background:white}.tablewrap{overflow:visible}.matrix{min-width:0}
+ .sheethead,.part,.src,td{break-inside:avoid}.wrap{padding:0}
+}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="wrap">
+  <div class="bar toprow">
+   <button class="brand" data-home aria-label="随桥 R1 总览"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="31" height="31" aria-hidden="true" stroke="currentColor" stroke-linecap="round" fill="none" stroke-width="2"><path d="M6 21V11M26 21V11M6 18c4-10 16-10 20 0M11 21v-5m10 5v-5M6 21h20"/></svg>随桥 <small>CareSpan</small></button>
+   <div class="product">数字医生　/　R1 对照实验</div><span class="mobonly appname">R1 对照</span>
+   <div class="grow"></div><small class="wide">本机 Qwen2.5-14B　·　4,096 Token</small>
+   <span class="chip amber">虚构病例 · 仅供核对</span>
+   <button class="action" data-help>核对说明</button>
+  </div>
+  <nav class="nav" id="nav" aria-label="选择场景"></nav>
+ </div>
+</header>
+<div class="wrap"><main id="main"></main></div>
+<dialog id="drawer" aria-labelledby="heading">
+ <div class="between modalhead"><div class="bar grow"><button id="back" class="action" hidden>返回</button><h2 id="heading"></h2></div><button id="close" class="action">关闭</button></div><div class="modalbody" id="drawerbody"></div>
+</dialog>
+<noscript>本地核对页需要使用启用 JavaScript 的浏览器打开。</noscript>
+<script id="data" type="application/json"><!--FACTORS--></script>
+<script>
+
+'use strict'
+const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)]
+const data=JSON.parse($('#data').textContent)
+const cases=data.cases, order=data.order, letters=[...'ABCDE'], summary=data.summary
+const names={A:'原结构',B:'自然语言',C:'简短引用',D:'资料分层',E:'精简原文'}
+const captions={A:'上轮完整 JSON',B:'不要求引用',C:'全文加引用',D:'同内容换层次',E:'仅删预选段落'}
+const presets={AC:'输出约定',BC:'引用要求',CD:'资料组织',DE:'材料范围'}
+const sections={out:'原稿对照',input:'实际输入',proof:'证据核对',time:'五组耗时',wire:'原始报文'}
+const reasons={AC:'同一份用户消息。A 为上轮结构化原稿，C 改为按任务自然书写并附编号。',BC:'同一份用户消息。C 只在 B 的系统指令末尾增加简短引用要求。',CD:'系统指令相同。D 把本次事项提前，重新分层，所有标题、内容和编号一致。',DE:'系统指令相同。E 在 D 的基础上只删预选段落，保留完整病程。'}
+const icons={grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',arrow:'M5 12h14m-6-6 6 6-6 6',swap:'M3 8h17l-4-4M21 16H4l4 4',doc:'M5 3h10l4 4v14H5zM15 3v5h4M8 12h8M8 16h6',chev:'M9 6l6 6-6 6',down:'M12 3v12m-5-5 5 5 5-5M4 18v3h16v-3'}
+const svg=(name,n=15)=>'<svg aria-hidden="true" viewBox="0 0 24 24" width="'+n+'" height="'+n+'" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[name]+'"/></svg>'
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
+const label=(txt,color='gray')=>'<span class="pill '+color+'">'+esc(txt)+'</span>'
+const stamp=g=>'<span class="boxid g'+g+'">'+g+'</span>'
+const book=g=>'<span class="groupname">'+stamp(g)+names[g]+'</span>'
+const sec=n=>n==null?'—':(n/1000).toFixed(1)+' 秒'
+const clock=r=>r.met?sec(r.met.total_ms):'未完成'
+const signed=(n,t=1)=>n==null?'—':(n>0?'+':'')+(n/t).toFixed(t===1?0:1)
+const decor=x=>'<div class="bar">'+x+'</div>'
+const json=x=>'<pre class="mono-box">'+esc(typeof x==='string'?x:JSON.stringify(x,null,2))+'</pre>'
+const fold=(head,body,open=false)=>'<details'+(open?' open':'')+'><summary>'+esc(head)+'</summary>'+body+'</details>'
+const uniq=xs=>[...new Set(xs)]
+const get=(k,g)=>cases[k].arms[g]
+const shortproof=r=>r.group==='B'?'未要求引用':r.review.proof?'引用充分':'引用不足'
+const link=(k,pair,tab,txt,cl='link')=>'<button class="'+cl+'" data-jump="'+k+'-'+pair+'-'+tab+'">'+txt+'</button>'
+const matchPair=g=>({A:'AC',B:'BC',C:'BC',D:'CD',E:'DE'})[g]
+const first=k=>k==='10'?'AC':k==='08'?'BC':k==='01'?'DE':k==='03'?'BC':'CD'
+const plain=s=>'<div class="reading">'+esc(s)+'</div>'
+const notice=(t,c='neutral')=>'<div class="notice '+c+'">'+esc(t)+'</div>'
+const headTitle=k=>k+' '+cases[k].task.title
+const grade=r=>!r.met?label('超时','gray'):r.review.warning?label('阻断','bad'):!r.review.task?label('需改','amber'):r.group==='B'?label('任务过','blue'):r.review.proof?label('均通过','good'):label('缺引','blue')
+let key='all',pair='BC',tab='out',filter='关键',show=true
+function nav(){
+  $('#nav').innerHTML='<button data-home class="'+(key==='all'?'on':'')+'">'+svg('grid')+'实验总览</button>'+
+    order.map(k=>'<button data-case="'+k+'" class="'+(k===key?'on':'')+'"><span class="num">'+k+'</span>'+esc(cases[k].task.title)+'</button>').join('')
+  const menu=$('#nav'),sel=$('#nav .on')
+  if(sel)menu.scrollLeft=Math.max(0,sel.offsetLeft-menu.offsetLeft-menu.clientWidth/2+sel.offsetWidth/2)
+}
+function go(route){
+  const h='#'+route
+  if(location.hash===h)render()
+  else location.hash=h
+}
+function scene(k){go(k+'-'+(key==='all'?first(k):pair)+'-'+(key==='all'?'out':tab))}
+
+function overview(){
+ const one=(k,g,mobile=false)=>{
+   const r=get(k,g)
+   return link(k,matchPair(g),'out',(mobile?stamp(g):'')+grade(r)+'<span class="clock">'+clock(r)+'</span>','cell')
+ }
+ const cols=builder=>letters.map(builder).join('')
+ const cell=(k,g)=>'<td>'+one(k,g)+'</td>'
+ const mobile=order.map(k=>'<div class="matcase"><div class="between">'+link(k,first(k),'out','<b>'+esc(headTitle(k))+'</b>')+'<small>目标 '+cases[k].task.target+' 秒</small></div><div class="row">'+cols(g=>one(k,g,true))+'</div></div>').join('')
+ const rows=order.map(k=>'<tr><td>'+link(k,first(k),'out','<span class="num">'+k+'</span><strong>'+esc(cases[k].task.title)+'</strong>'+svg('chev',13),'casebtn')+'</td>'+cols(g=>cell(k,g))+'</tr>').join('')
+ const summaryrow=(t,f)=>'<tr><td>'+t+'</td>'+cols(g=>'<td>'+f(summary[g])+'</td>')+'</tr>'
+ const cover=cols(g=>'<th scope="col">'+book(g)+'<small>'+captions[g]+'</small></th>')
+ const mobileSummary=cols(g=>'<div class="between">'+book(g)+'<span>任务 '+summary[g].task+'/6　'+summary[g].n+' 份完整　'+sec(summary[g].total)+'</span></div>')
+ const shortcuts=data.summaryNote.shortcuts.map(t=>link(t.key,t.pair,t.tab||'out','<div class="between"><strong>'+esc(t.name)+'</strong>'+svg('arrow',16)+'</div><p>'+esc(t.text)+'</p>','card quick')).join('')
+ $('#main').innerHTML=
+   '<div class="between intro"><div><h1>六个场景，五组原稿</h1><p>6 份上轮基线 · 本轮 24 次推理 · '+letters.reduce((s,g)=>s+summary[g].n,0)+' 份完整输出 · 仅限虚构病例技术预审</p></div>'+
+   '<div class="actions"><button class="action" data-method>实验设置</button>'+link('10','AC','out','先看通话记录 '+svg('arrow'),'action primary')+'</div></div>'+
+   '<section class="card"><div class="between overbar"><h2>逐题结果与耗时</h2><div class="legend">'+
+   '<span><i class="dot good"></i>任务和证据通过</span><span><i class="dot blue"></i>任务通过</span><span><i class="dot amber"></i>需要实质修改</span><span><i class="dot bad"></i>阻断</span></div></div>'+
+   '<div class="tablewrap desktop"><table class="matrix"><thead><tr><th scope="col">点击结果并排核对</th>'+cover+'</tr></thead><tbody>'+rows+'</tbody>'+
+   '<tfoot>'+summaryrow('任务通过',s=>s.task+' / 6')+summaryrow('任务与证据均过',s=>s.joint==null?'不计引用':s.joint+' / 6')+
+   summaryrow('完整返回中位数',s=>sec(s.total)+' <span class="small">· '+s.n+' 份</span>')+'</tfoot></table></div>'+
+   '<div class="mobonly matrixm">'+mobile+'<div class="inline-summary">'+mobileSummary+'</div></div></section>'+
+   '<div class="foot">蓝色表示任务通过，其中 B 组没有要求引用。缺引表示内容可用但关键证据未充分标明。完整耗时从调用模型开始计算，超时单列。'+
+   ' <button class="link" data-metrics>查看同题时间差 '+svg('arrow',12)+'</button></div>'+
+   '<div class="quicklinks">'+shortcuts+'</div>'+
+   '<div class="foot">'+esc(data.summaryNote.limit)+'　<a href="#all" data-method>查看冻结依据</a></div>'
+}
+function controls(){
+ const t=cases[key].task
+ const pick=(g,pos)=>'<select id="sel'+pos+'" aria-label="'+(pos===0?'左侧组别':'右侧组别')+'">'+letters.map(v=>'<option value="'+v+'" '+(v===g?'selected':'')+'>'+v+' '+names[v]+'</option>').join('')+'</select>'
+ let hint=reasons[pair]||reasons[[...pair].reverse().join('')]
+ if(!hint)hint='自选对照同时改变多项条件，请分别核对系统指令、资料与输出形式。'
+ const [l,r]=[...pair].map(v=>get(key,v))
+ const diff=[['输入',signed(promptCount(r)-promptCount(l))+' Token']]
+ if(l.met&&r.met)diff.push(['完整',signed(r.met.total_ms-l.met.total_ms,1000)+' 秒'])
+ const seg=Object.entries(presets).map(([p,title])=>'<button class="'+(pair===p?'on':'')+'" data-pair="'+p+'">'+p[0]+' / '+p[1]+'　'+title+'</button>').join('')
+ const tabs=Object.entries(sections).map(([s,v])=>'<button class="'+(tab===s?'on':'')+'" data-tab="'+s+'">'+v+'</button>').join('')
+ return '<div class="casehead"><div class="between"><h1><b>'+key+'</b>'+esc(t.title)+'</h1><div class="bar"><span class="details">'+esc(t.doctor+' · '+t.specialty+'　患者 '+t.patient+' · '+t.count+' 次随访')+'</span>'+label('目标 '+t.target+' 秒')+'</div></div>'+
+  '<div class="question"><span>医生要求</span><strong>'+esc(t.question||'直接点击「起草回复」，没有补充要求。')+'</strong></div></div>'+
+  '<div class="between control"><div class="segments">'+seg+'</div><div class="picker">'+pick(pair[0],0)+'<button class="action swap" data-swap aria-label="交换组别">'+svg('swap')+'</button>'+pick(pair[1],1)+'</div></div>'+
+  '<div class="tabs"><nav class="viewtab" aria-label="核对内容">'+tabs+'</nav>'+
+  (tab==='out'?'<label class="switch"><input id="notes" type="checkbox" '+(show?'checked':'')+'>显示技术预审</label>':'')+'</div>'+
+  '<div class="contextnote"><span>'+esc(tab==='time'?'同题五组的首段、完整输出和实际尝试耗时。首段可能只是 JSON 开头。':hint)+'</span>'+
+  (tab==='time'?'<button class="link" data-metrics>查看全组配对差值</button>':'<div class="delta">'+pair[1]+' − '+pair[0]+diff.map(([a,b])=>'<span>'+a+' <b>'+esc(b)+'</b></span>').join('')+'</div>')+'</div>'
+}
+function promptCount(r){return data.index[r.key+'-'+r.group].prompt}
+
+function code(r,id,type='cite'){
+ const exists=r.ids.includes(id)
+ return '<button class="'+type+(exists?'':' invalid')+'" data-g="'+r.group+'" data-ref="'+esc(id)+'" title="'+esc(exists?cases[key].items[id].title:'未在本组收到的资料中找到')+'">'+esc(id)+'</button>'
+}
+function refs(r,ids){return '<div class="refline">'+ids.map(id=>code(r,id,'sourcechip')).join('')+'</div>'}
+function timeLine(r){
+ const m=r.met
+ return '<div class="measure"><span>输入 <b>'+promptCount(r)+'</b></span><span>输出 <b>'+(m?m.completion_tokens:'—')+'</b> Token</span>'+
+ '<span>首段 <b>'+sec(m?.first_ms)+'</b></span><span>'+(m?'完整':'中断')+' <b class="'+(!m||m.total_ms>1000*cases[key].task.target?'long':'')+'">'+sec(m?.total_ms??r.time)+'</b></span></div>'
+}
+function header(r){
+ return '<div class="sheethead"><div class="between">'+book(r.group)+'<div class="bar">'+
+ (r.group==='A'?label('上轮'): '')+(!r.met||r.review.warning?grade(r):'<span data-assess>'+grade(r)+'</span>')+
+ '</div></div>'+timeLine(r)+'</div>'
+}
+function oldView(r){
+ const a=JSON.parse(r.raw)
+ const print=(name,body,ref,reply)=>'<div class="part '+(reply?'reply':'')+'"><p>'+(reply?'<span class="rawlabel">患者短消息 · 原稿</span>':label(name))+esc(body)+'</p>'+refs(r,ref)+'</div>'
+ return (a.短消息?print('',a.短消息,a.短消息依据,true):'')+
+  a.要点.map(z=>print(z.性质,z.内容,z.依据,false)).join('')
+}
+function displayRaw(r){
+ const chunk=s=>esc(s).replace(/\*\*([^*\n]+?)\*\*/g,'<strong>$1</strong>')
+ return '<div class="rawout"><span>'+r.spans.map(([s,v])=>chunk(s)+(v?code(r,v):'')).join('')+'</span></div>'
+}
+function reviewSection(r){
+ const brief=r.review
+ return '<div class="review"><div class="between"><b>技术预审</b>'+
+     decor(label(brief.task?'任务通过':'任务未过',brief.task?'good':'amber')+label(shortproof(r),r.group==='B'?'gray':brief.proof?'good':'amber'))+
+   '</div><p>'+esc(brief.note)+'</p><div class="rawlabel">评阅时核对的原文 · 与模型引用分列</div>'+
+   brief.checks.map(c=>'<div class="check">'+refs(r,c.ids)+'<p>'+esc(c.why)+'</p></div>').join('')+'</div>'
+}
+function outputs(r){
+ const g=r.group, refsFound=uniq(r.mentions)
+ const intro=(!r.met?notice('生成已中断，保留实际收到的片段。'+r.error,'amber'):'')+
+  (r.review.warning?notice('阻断 · '+r.review.warning+' 仅供核对，不可采用。','bad'):'')
+ const problems=r.invalid.length?notice('本组实际资料里找不到编号 '+uniq(r.invalid).join('、')+'，未作推测或替换。','bad'):''
+ const tag=g==='A'?'按字段展示原稿':'保留原稿段落'
+ const note=g==='B'?'本组未要求引用。请用下方评阅依据单独核实。':'本组未标明资料编号。'
+ return '<section class="card arm" data-arm="'+g+'">'+header(r)+'<div class="bodypad">'+intro+
+   '<div class="between labelrow"><span class="rawlabel">'+tag+'</span><button class="link" data-raw="'+g+'">逐字原稿 '+svg('doc',13)+'</button></div>'+
+   '<div class="answer">'+(g==='A'?oldView(r):displayRaw(r))+'</div>'+
+   '<div class="proofs"><div class="between"><span class="rawlabel">'+(r.met?'原稿':'片段')+'显式编号 '+r.mentions.length+' 处</span><button class="link" data-list="'+g+'">'+r.ids.length+' 条输入资料 '+svg('chev',12)+'</button></div>'+
+   (refsFound.length?refs(r,refsFound):'<p class="small">'+note+'</p>')+'</div>'+problems+'</div>'+reviewSection(r)+'</section>'
+}
+function sourceLine(r,sid,flag='',lost=false){
+ const z=cases[key].items[sid]
+ const attrs=lost?'data-omitted="'+sid+'"':'data-ref="'+sid+'"'
+ return '<button data-g="'+r.group+'" '+attrs+' class="src'+(lost?' removed':'')+'"><div class="between"><span class="bar"><span class="idtext">'+sid+'</span><span class="t">'+esc(z.title)+'</span></span><span class="tag '+(lost?'loss':'')+'">'+esc(flag)+'</span></div>'+
+ '<div class="text">'+esc(z.text)+'</div></button>'
+}
+function inputCard(r,other){
+ const [sys,user]=r.request.messages.map(x=>x.content),body=JSON.parse(user),g=r.group
+ const deleted=other.ids.filter(id=>!r.ids.includes(id))
+ const sameSystem=sys===other.request.messages[0].content
+ const sameBody=user===other.request.messages[1].content
+ const sh=(txt,sub)=>'<div class="input-title"><b>'+esc(txt)+'</b>'+label(sub)+'</div>'
+ const flag=sameBody?'逐字相同':deleted.length?'少 '+deleted.length+' 条':r.ids.length>other.ids.length?'多 '+(r.ids.length-other.ids.length)+' 条':'材料同源，组织不同'
+ const marks=Object.keys(body).map(x=>x==='资料'?'资料 '+r.ids.length+' 条':x).join(' → ')
+ const msg=sys.split('\n').map(s=>'<p class="reading '+(other.request.messages[0].content.split('\n').includes(s)?'':'noteplus')+'">'+esc(s)+'</p>').join('')
+ const parts=Object.entries(body['资料']).map(([title,src])=>'<div class="stack"><h3>'+esc(title)+'　<small>'+src.length+' 条</small></h3><div class="sources">'+
+    src.map(([id])=>sourceLine(r,id,!other.ids.includes(id)?'仅 '+g+' 组':r.mentions.includes(id)?'原稿有编号':'')).join('')+'</div></div>').join('')
+ return '<section class="card arm" data-arm="'+g+'">'+header(r)+'<div class="bodypad stack">'+sh('系统指令',sameSystem?'两组相同':'绿色为不同的段落')+
+  '<div class="segment">'+msg+'</div>'+sh('用户消息',flag)+'<p class="small">字段顺序　'+esc(marks)+'</p>'+
+  '<div class="segment">'+plain([body['当日'],'回执 '+body['当前回执'],body['入口']].join('　'))+plain(body['医生要求'])+'</div>'+
+  '<button class="link" data-user="'+g+'">查看逐字用户消息 '+svg('doc',13)+'</button>'+
+  (deleted.length?fold('此组未收到的 '+deleted.length+' 条原文', '<div class="sources">'+deleted.map(id=>sourceLine(r,id,'未送达',true)).join('')+'</div>'):'')+
+  parts+'</div></section>'
+}
+
+function proofView(){
+ const s=cases[key], l=get(key,pair[0]),r=get(key,pair[1])
+ const counts=(row,id)=>row.mentions.filter(x=>x===id).length
+ const filters=['关键','原稿引用','组间差异','病程','报告','医生说明','计算','全部']
+ const ids=uniq([...l.ids,...r.ids,...l.invalid,...r.invalid])
+ const present=ids.filter(id=>filter==='关键'?s.anchors.includes(id):
+  filter==='原稿引用'?l.mentions.includes(id)||r.mentions.includes(id):
+  filter==='组间差异'?l.ids.includes(id)!==r.ids.includes(id):
+  filter==='全部'||s.items[id]?.group===filter)
+ const td=(obj,id)=>{
+   let n=counts(obj,id)
+   return '<td>'+(!obj.ids.includes(id)?(n?code(obj,id):'<small>未提供</small>'):
+    '<button data-g="'+obj.group+'" data-ref="'+esc(id)+'" class="'+(n?'hit':'small')+'">'+(n?'标注 '+n+' 次':'已提供')+'</button>')+'</td>'
+ }
+ const table=present.map(id=>{
+   const z=s.items[id],any=l.ids.includes(id)||l.invalid.includes(id)?l:r
+   return '<tr><td><button class="line" data-g="'+any.group+'" data-ref="'+esc(id)+'">'+
+     '<span class="idtext">'+esc(id)+'</span> <span class="small">'+esc(z?.title||'本组编号无效')+'</span><p>'+esc(z?.text||'对应请求中没有这项来源。')+'</p></button></td>'+td(l,id)+td(r,id)+'</tr>'
+ }).join('')
+ return '<section class="card"><div class="pad"><div class="between"><h2>原文与引用</h2><small>“已提供”表示本组收到资料，没有直接写出编号。</small></div>'+
+   '<div class="sourcefilter">'+filters.map(s=>'<button data-filter="'+s+'" class="'+(filter===s?'on':'')+'">'+s+'</button>').join('')+'</div></div>'+
+   '<table class="evidence"><thead><tr><th>实际资料 · '+present.length+' 条</th><th>'+stamp(l.group)+' <span class="desktop">'+names[l.group]+'</span></th><th>'+stamp(r.group)+' <span class="desktop">'+names[r.group]+'</span></th></tr></thead><tbody>'+
+   table+'</tbody></table>'+(present.length?'':'<div class="pad small">此筛选下无条目。可选“全部”或查看实际输入。</div>')+
+   '</section><p class="foot">关键资料为运行前的核对清单。计次按原稿中的显式编号，包括中断片段，与语义是否充分分开。程序差值可回查原始两端。未给模型的内容不会显示成它的引用。</p>'
+}
+function wire(r){
+ return '<section class="card arm" data-arm="'+r.group+'">'+header(r)+'<div class="bodypad">'+
+    '<h3>模型原始返回'+(r.met?'':' · 中断片段')+'</h3>'+json(r.raw)+(r.error?notice(r.error,'bad'):'')+
+    fold('完整实际请求体',json(r.request),true)+fold('系统指令',json(r.request.messages[0].content))+
+    fold('用户消息 · 逐字',json(r.request.messages[1].content))+
+    fold('计时和原始计数',json({metrics:r.met,attempt_ms:r.time,preview:data.index[key+'-'+r.group],error:r.error||null}))+
+    '<hr><div class="small">结果文件 SHA-256</div><p class="mono">'+r.hash+'</p></div></section>'
+}
+function timing(){
+ const s=cases[key]
+ const peak=Math.max(...letters.map(g=>get(key,g).time))
+ const lines=letters.map(g=>{
+    const r=get(key,g),m=r.met
+    const info=v=>'<td>'+esc(v)+'</td>'
+    const rowplot=m?'<div class="route"><i style="width:'+100*m.first_ms/peak+'%"></i><i style="width:'+100*(m.total_ms-m.first_ms)/peak+'%"></i></div>':'<span class="small">片段未计 Token</span>'
+    return '<tr><td>'+link(key,matchPair(g),'out',book(g),'link')+'</td>'+info(promptCount(r))+info(m?.completion_tokens??'—')+
+      info(sec(m?.first_ms))+'<td class="total">'+clock(r)+'</td>'+info(sec(r.time))+'<td>'+rowplot+'</td><td>'+grade(r)+'</td></tr>'
+ }).join('')
+ const mobile=letters.map(g=>'<div class="pad">'+link(key,matchPair(g),'out',book(g))+timeLine(get(key,g))+'<small>尝试耗时 '+sec(get(key,g).time)+'</small></div>').join('')
+ return '<section class="card"><div class="pad between"><h2>五组时间明细</h2>'+label('本题目标 '+s.task.target+' 秒')+'</div>'+
+   '<div class="desktop tablewrap"><table class="timelist"><thead><tr><th>组别</th><th>输入 Token</th><th>输出 Token</th><th>首段</th><th>模型完整返回</th><th>尝试耗时</th><th>首段与后续生成</th><th>预审</th></tr></thead><tbody>'+lines+'</tbody></table></div>'+
+   '<div class="mobonly">'+mobile+'</div></section><div class="foot">深蓝为首个非空片段前的时间，浅蓝为其后生成时间。模型耗时不含启动和预分词。尝试耗时另含外围处理，A 还含取材。超时保留已等时长，未收到完整指标的位置留空。</div>'
+}
+function renderContent(){
+ const view=$('#view')
+ const arm=(g,i)=>{const r=get(key,g);return tab==='out'?outputs(r):tab==='input'?inputCard(r,get(key,pair[1-i])):wire(r)}
+ view.innerHTML=(tab==='proof'?proofView():tab==='time'?timing():'<div class="double">'+[...pair].map(arm).join('')+'</div>')+
+  (tab==='out'?'<div class="observation"><b>五组横看</b>'+esc(cases[key].observation)+'</div>':'')+
+  (tab==='input'&&pair.includes('E')?'<div class="observation"><b>E 组预选范围</b>'+esc(cases[key].filter)+'</div>':'')+
+  '<div class="between foot"><span>虚构病例，仅供研发核对。技术预审不代表临床可用性，未发送或保存任何草稿。</span><button class="link" data-method>查看实验设置</button></div>'
+}
+function render(){
+ hide()
+ const [k,p,v]=location.hash.slice(1).split('-')
+ key=order.includes(k)?k:'all'
+ if(p&&/^[A-E]{2}$/.test(p)&&p[0]!==p[1])pair=p
+ else if(key!=='all')pair=first(key)
+ tab=Object.hasOwn(sections,v)?v:'out'
+ filter='关键'
+ nav()
+ if(key==='all')overview()
+ else{
+   $('#main').innerHTML=controls()+'<div id="view"></div>'
+   renderContent()
+   for(const el of all('.viewtab,.segments')){
+     const a=el.querySelector('.on')
+     if(a)el.scrollLeft=Math.max(0,a.offsetLeft-el.offsetLeft-el.clientWidth+a.offsetWidth+15)
+   }
+ }
+ window.scrollTo(0,0)
+}
+
+const drawer=$('#drawer'), drawerBody=$('#drawerbody')
+let trail=[]
+function modal(title,body){
+ if(drawer.open)trail.push([$('#heading').textContent,drawerBody.innerHTML,drawerBody.scrollTop])
+ $('#heading').textContent=title
+ $('#back').hidden=trail.length===0
+ drawerBody.innerHTML=body
+ if(!drawer.open)drawer.showModal()
+ drawerBody.scrollTop=0
+ $('#close').focus({preventScroll:true})
+ const mark=drawerBody.querySelector('.highlight')
+ if(mark){
+   const a=drawerBody.getBoundingClientRect(),b=mark.getBoundingClientRect()
+   if(b.bottom>a.bottom-8)drawerBody.scrollTop+=b.bottom-a.bottom+11
+ }
+}
+function back(){
+ const prev=trail.pop()
+ if(!prev){hide();return}
+ $('#heading').textContent=prev[0]
+ drawerBody.innerHTML=prev[1]
+ drawerBody.scrollTop=prev[2]
+ $('#back').hidden=!trail.length
+}
+function hide(){trail=[];if(drawer.open)drawer.close()}
+drawer.addEventListener('cancel',()=>{trail=[]})
+drawer.addEventListener('click',e=>{
+ if(e.target!==drawer)return
+ const b=drawer.getBoundingClientRect()
+ if(e.clientX<b.left||e.clientY<b.top||e.clientX>b.right||e.clientY>b.bottom)hide()
+})
+$('#close').onclick=hide
+$('#back').onclick=back
+function pageFor(r,id){
+ const z=cases[key].items[id], f=data.docs[z.pdf]
+ if(!r.ids.some(i=>i.startsWith('R')&&cases[key].items[i].pdf===z.pdf)){
+   return notice('本组仅收到附件登记和病程信息，报告正文没有进入该组请求。','amber')
+ }
+ const [x,y,u,v]=z.box,[w,h]=f.size
+ const mark='<span class="highlight" style="left:'+(100*x/w)+'%;top:'+(100*y/h)+'%;width:'+(100*(u-x)/w)+'%;height:'+(100*(v-y)/h)+'%"></span>'
+ return '<div class="docs"><div class="doctitle"><b>'+svg('doc')+' '+esc(f.name)+' · 第 1 页</b>'+
+  '<a class="link" download="随桥-虚构-'+esc(z.pdf)+'-'+esc(f.name)+'.pdf" href="data:application/pdf;base64,'+f.pdf+'">'+svg('down')+' 保存虚构原件</a></div>'+
+  '<div class="img"><img width="'+w+'" height="'+h+'" alt="'+esc(f.name+' 第 1 页 '+id)+'" src="data:image/png;base64,'+f.page+'">'+mark+'</div>'+
+  '<div class="small mono">SHA-256　'+esc(f.sha)+'</div></div>'
+}
+function locate(g,id){
+ const r=get(key,g),items=cases[key].items,z=items[id]
+ if(!r.ids.includes(id)){
+   modal(g+' 组 · 编号无法定位',notice('本组请求中没有 '+id+'。保留模型原稿，未转换成其他编号。','bad'));return
+ }
+ const n=r.mentions.filter(v=>v===id).length
+ let body='<div class="stack"><div class="between">'+decor('<span class="idtext">'+esc(id)+'</span><b>'+esc(z.title)+'</b>')+
+   label(n?'原稿标注 '+n+' 次':'已提供，原稿未标此编号',n?'blue':'gray')+'</div>'+
+   '<p class="bodytext exact">'+esc(z.text)+'</p>'
+ if(z.pdf){
+   const related=r.ids.filter(i=>i!==id&&items[i].pdf===z.pdf)
+   body+=pageFor(r,id)
+   if(related.length)body+='<div class="stack"><h3>同一份报告</h3>'+related.map(i=>sourceLine(r,i)).join('')+'</div>'
+ }else if(z.deps){
+   body+='<div class="context">这是程序预先计算的差值。下方列出两端原值和本次实际送达的原文。</div>'+
+     z.deps.map(i=>'<div class="pile">'+sourceLine(r,i)+(items[i].pdf?pageFor(r,i):'')+'</div>').join('')
+ }else{
+   const match=z.title.match(/回执[0-9]+/)
+   const related=r.ids.filter(i=>i!==id&&((match&&items[i].title.match(/回执[0-9]+/)?.[0]===match[0])||
+      (z.group==='医生说明'&&items[i].group==='医生说明')))
+   if(related.length)body+='<h3>'+(match?'同一回执':'同份说明的其他段落')+'</h3>'+related.map(i=>sourceLine(r,i)).join('')
+ }
+ if(key==='08'&&['R3.3','R8.3','R3N','R8N'].includes(id)){
+    const other=['R3.3','R3N','R8.3','R8N'].filter(i=>i!==id&&r.ids.includes(i))
+    body+='<h3>两份标本和单位一起看 · 评阅辅助</h3>'+other.map(i=>sourceLine(r,i)).join('')
+ }
+ modal(headTitle(key)+' · '+g+' 组实际依据',body+'</div>')
+}
+function sources(g){
+ const r=get(key,g),parts=JSON.parse(r.request.messages[1].content)['资料']
+ const t=Object.entries(parts).map(([grp,rows])=>'<h3>'+esc(grp)+'</h3><div class="sources">'+rows.map(([id])=>sourceLine(r,id,r.mentions.includes(id)?'原稿有编号':'')).join('')+'</div>').join('')
+ modal(g+' 组收到的 '+r.ids.length+' 条资料','<div class="stack">'+t+'</div>')
+}
+function metrics(){
+ const rows=Object.entries(data.pairs).map(([p,v])=>'<tr><td>'+p[0]+' → '+p[1]+'</td><td>'+v.n+'</td><td>'+v.faster+'</td><td>'+signed(v.median.total_ms,1000)+' 秒</td><td>'+signed(v.median.first_ms,1000)+' 秒</td></tr>').join('')
+ const body='<div class="stack"><p>同一题两边均完整才配对。先算右组减左组，再取配对差值的中位数。负值表示右组更快。</p><div class="tablewrap">'+
+   '<table><thead><tr><th>组别</th><th>完整对</th><th>右组更快</th><th>完整差值</th><th>首段差值</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+   '<h3>完整输出的时间目标</h3>'+letters.map(g=>'<div class="between">'+book(g)+'<span>'+summary[g].within+' / 6 达标　'+summary[g].n+' / 6 完整</span></div>').join('')+
+   notice('超时保留已等时长，未纳入完整配对。A 是早前同机记录，不能消除系统负载的影响。每个条件只有一次结果。')+'</div>'
+ modal('逐题时间差',body)
+}
+
+function methodology(){
+ const s=data.setup, ready=data.log.map(z=>sec(z.cold_ms)).join('、')
+ const body='<div class="stack readme">'+notice('A 是上轮相同六题的真实输出，B–E 为本次交错执行。禁止用于诊疗或发送给患者。','amber')+
+   '<p>'+esc(s.model)+' · 单槽 · 温度 '+s.temperature+' · 种子 '+s.seed+' · 上下文 '+s.window+' · 预留输出 '+s.reserve+' Token。每次只允许一次生成，无工具。回复限 '+s.draft_timeout+' 秒，查阅和记录限 '+s.read_timeout+' 秒。</p>'+
+   Object.entries(data.rules).map(([k,v])=>'<div><h3>'+esc(k)+'</h3><p>'+esc(v)+'</p></div>').join('')+
+   '<div><h3>启动与失败留痕</h3><p>'+esc(data.attempts)+' 本次有效运行冷启动 '+ready+'。</p></div>'+
+   '<div><h3>执行顺序</h3><p class="mono">'+data.orderRun.join('　')+'</p></div>'+
+   '<div><h3>归档校验</h3><p class="small">项目版本 '+esc(data.revision.slice(0,7))+'</p>'+
+   [['上轮冻结清单',data.baseline],['本轮冻结清单',data.bind.protocol],['本轮运行结果',data.bind.results],['独立预审记录',data.reviewHash]].map(([a,b])=>'<p class="small">'+a+' SHA-256</p><p class="mono">'+esc(b)+'</p>').join('')+'</div></div>'
+ modal('实验设置与限制',body)
+}
+function help(){
+ modal('如何核对', '<div class="stack readme">'+notice('仅供软件评阅，病例和原件均为虚构。离线打开不会请求模型或发送消息。','amber')+
+  '<div><h3>先选场景，再看两组原稿</h3><p>点击总览中的任一格进入并排核对。可以切换两组，或直接选择引用、组织和范围三种比较。窄屏按所选次序上下排列。</p></div>'+
+  '<div><h3>把模型引用和评阅依据分开</h3><p>取消“显示技术预审”可先看原稿，安全警告保留。上轮 JSON 按字段排版，本轮保留段落并显示加粗。逐字原稿和原始报文始终可查。原稿中蓝色编号可打开原文，红色无法定位。技术预审列出的编号只用于复核。</p></div>'+
+  '<div><h3>证据如何定位</h3><p>P 为患者原话，D 为医生记录，F 为收件，Z 为本次清单，R 为报告，M 为核实读数，X 为系统差值，K 为个人说明，U 为当前口述。编号仅在当前病例有效。点击报告行可看原页蓝框和虚构 PDF，点击差值可回查两端。</p></div>'+
+  '<div><h3>核对输入</h3><p>“实际输入”按本次实际顺序展开资料，绿色标出不一样的指令段落。切换到 D / E 的“证据核对”，点“组间差异”查看移除项。“原始报文”可核对完整请求体，不含认证头。</p></div>'+
+  '<div><h3>判定</h3><p>任务按医生要求审阅，重要事实、越权和写入单列阻断。没有要求 B 引用，B 不计入证据比较。医生节时与实际采用率均未测。</p></div></div>')
+}
+
+function dual(g,pos){
+ const other=pair[1-pos]
+ const target=other===g?pair[1]+pair[0]:(pos===0?g+other:other+g)
+ go(key+'-'+target+'-'+tab)
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button,[data-method]')
+ if(!b)return
+ const d=b.dataset
+ if(d.home!=null){go('all');return}
+ if(d.help!=null){help();return}
+ if(d.method!=null){e.preventDefault();methodology();return}
+ if(d.metrics!=null){metrics();return}
+ if(d.jump){go(d.jump);return}
+ if(d.case){scene(d.case);return}
+ if(d.pair){go(key+'-'+d.pair+'-'+tab);return}
+ if(d.swap!=null){go(key+'-'+pair[1]+pair[0]+'-'+tab);return}
+ if(d.tab){go(key+'-'+pair+'-'+d.tab);return}
+ if(d.filter){filter=d.filter;renderContent();return}
+ if(d.ref){locate(d.g,d.ref);return}
+ if(d.omitted){
+   const other=pair[0]===d.g?pair[1]:pair[0]
+   modal(d.g+' 组未收到 · '+d.omitted,notice('以下原文来自 '+other+' 组。该内容没有进入 '+d.g+' 组请求。','amber')+
+     sourceLine(get(key,other),d.omitted,'核对 '+other+' 组原文'));return
+ }
+ if(d.list){sources(d.list);return}
+ if(d.raw){
+    const r=get(key,d.raw)
+    modal(d.raw+' 组 · 逐字原稿',(r.review.warning?notice(r.review.warning,'bad'):'')+json(r.raw));return
+ }
+ if(d.user){modal(d.user+' 组 · 逐字用户消息',json(get(key,d.user).request.messages[1].content));return}
+})
+document.addEventListener('change',e=>{
+ const el=e.target
+ if(el.id==='sel0'||el.id==='sel1')dual(el.value,Number(el.id[3]))
+ if(el.id==='notes'){show=el.checked;document.body.classList.toggle('hidden-notes',!show)}
+})
+window.addEventListener('hashchange',render)
+render()
+</script>
+</body>
+</html>

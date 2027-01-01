@@ -30,14 +30,11 @@ function visibleList() {
 }
 
 function listView() {
-  const start = `<div class="card knowledge-start stack"><h2>从一份常用说明开始</h2>
-      <p class="prose">打开文献或患教文章，选择「整理为知识」保留出处。也可以直接写下常见问题、处理经验或回复偏好。</p>
-      <div class="row"><a href="#knowledge/literature" class="btn">选择文献页区</a>
-      <a href="#knowledge/article" class="btn">选择患教文章</a></div></div>`
+  const start = '<div class="knowledge-start">暂无个人经验</div>'
   return `<div class="scroll-pane"><div class="catalog library-catalog knowledge-board">
-    <div class="between"><div class="row"><h1>我的数字医生</h1><span class="muted" id="knowledge-count"></span></div>
-    <div class="row">${button('knowledge-trial', '试问') }<a href="${link('new')}" class="btn primary">${icon('plus', 16)}新建条目</a></div></div>
-    <p class="muted mt8">审核后仅供本人参考。患者只会看到单独批准的说明。</p>
+    <div class="between"><div class="row"><h1>个人经验</h1><span class="muted" id="knowledge-count"></span></div>
+    <div class="row"><a href="${link('new')}" class="btn primary">${icon('plus', 16)}新建经验</a></div></div>
+
     <div class="row knowledge-filters">${searchBox('knowledge-search', '搜索标题、内容或出处', query)}
     <select id="knowledge-kind" aria-label="知识类别">${options([['', '全部类别'], ...Object.entries(catalog.kinds)], kind)}</select>
     <select id="knowledge-filter" aria-label="可用范围">${options([['', '全部范围'], ['private', '仅本人'], ['approved', '患者可引用'],
@@ -159,7 +156,7 @@ export function bindKnowledge(f) {
 }
 
 function editorView(v) {
-  return `${detailHeader(current ? base + '/' + current.id : base, current ? '修订条目' : '新建条目', '取消')}
+  return `${detailHeader(current ? base + '/' + current.id : base, current ? '修订条目' : '新建经验', '取消')}
     <div class="detail-body"><form id="knowledge-edit" class="knowledge-board knowledge-columns">
       <section class="card stack">${knowledgeFields(catalog, v)}</section>
       <aside class="card stack"><h2>使用范围</h2>

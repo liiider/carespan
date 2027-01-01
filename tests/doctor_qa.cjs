@@ -9,6 +9,19 @@ const out = process.env.ARTIFACTS
 const checks = [], errors = []
 const interrupted = new WeakMap()
 const unbound = new WeakSet()
+const expiredTask = new WeakSet()
+async function expectExpiredTask(p, address) {
+  expiredTask.add(p)
+  try {
+    const response = p.waitForResponse(r => r.url().startsWith(patientBase + '/api/public/task?'))
+    await p.goto(address)
+    assert.equal((await response).status(), 410)
+    await show(p, '本次随访已结束。如需补充，请联系医生')
+    assert.equal(await p.locator('#single-task').count(), 0)
+  } finally {
+    expiredTask.delete(p)
+  }
+}
 async function expectUnbound(p, origin) {
   unbound.add(p)
   try {
@@ -34,7 +47,8 @@ async function api(p, endpoint, data) {
 }
 
 async function page(browser, width = 390, origin = base) {
-  const p = await browser.newPage({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai', viewport: { width, height: heights[width] } })
+  const device = await browser.newContext({ locale: 'zh-CN', timezoneId: 'Asia/Shanghai', viewport: { width, height: heights[width] } })
+  const p = await device.newPage()
   p.setDefaultTimeout(7000)
   p.on('pageerror', err => errors.push(err.message))
   p.on('request', r => {
@@ -44,6 +58,7 @@ async function page(browser, width = 390, origin = base) {
   p.on('console', m => {
     const pathname = new URL(m.location().url || base).pathname
     if (unbound.has(p) && pathname === '/api/consult/session' && m.type() === 'error' && /401/.test(m.text())) return
+    if (expiredTask.has(p) && pathname === '/api/public/task' && m.type() === 'error' && /410/.test(m.text())) return
     if (interrupted.get(p)?.has(pathname) && m.text().includes('ERR_INTERNET_DISCONNECTED')) {
       interrupted.get(p).delete(pathname)
       return
@@ -165,4 +180,4 @@ async function disconnect(p, ...paths) {
     await p.route(new URL(p.url()).origin + endpoint, route => route.abort('internetdisconnected'), { times: 1 })
   }
 }
-module.exports = { assert, api, base, bindDemo, patientBase, click, day, disconnect, expectUnbound, loseSubmitResponse, page, register, run, show, snap }
+module.exports = { assert, api, base, bindDemo, patientBase, click, day, disconnect, expectExpiredTask, expectUnbound, loseSubmitResponse, page, register, run, show, snap }

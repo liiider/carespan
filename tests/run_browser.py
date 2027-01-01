@@ -17,12 +17,14 @@ import model
 import workspace
 from catalog import ROOT as CATALOG_ROOT, j
 
+NO_MODEL = ('doctor_flow', 'doctor_history', 'care_sync')
 DIGITAL = ('probe', 'blind', 'files', 'formats', 'reader', 'intents', 'dossier', 'wiki', 'memory', 'portfolio', 'recovery', 'course', 'knowledge', 'drafts', 'reuse', 'consult', 'continuity', 'reports', 'year', 'v23',
-           'site', 'assistant', 'demo', 'stage', 'workload')
-OFFLINE = ('probe', 'blind', 'files', 'formats', 'reader', 'intents', 'dossier', 'wiki', 'memory', 'portfolio', 'recovery', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload')
+           'site', 'assistant', 'demo', 'stage', 'workload', *NO_MODEL)
+OFFLINE = ('probe', 'blind', 'files', 'formats', 'reader', 'intents', 'dossier', 'wiki', 'memory', 'portfolio', 'recovery', 'continuity', 'year', 'site', 'assistant', 'demo', 'stage', 'workload', *NO_MODEL)
 SUITES = {**dict.fromkeys(DIGITAL, 'empty'), 'loop': 'empty', 'm1': 'empty', 'm05': 'pending',
           'm0': 'empty', 'views': 'answered', 'management': 'joined', 'browser': 'empty',
-          'files': 'blank', 'wiki':'blank', 'portfolio':'blank', 'formats': 'blank'}
+          'files': 'blank', 'wiki':'blank', 'portfolio':'blank', 'formats': 'blank', 'doctor_flow': 'blank',
+          'doctor_history': 'answered', 'care_sync': 'blank'}
 
 
 def mock_answer(messages, write, cfg):
@@ -154,6 +156,8 @@ def run(name, output, *, local=None):
             from year_sample import populate_year
             populate_year(path)
         provider = None if name == 'm1' or name in OFFLINE else {'model': 'qa-m0-mock'}
+        if name in NO_MODEL:
+            provider = model.disabled('private')
         if local:
             assert name in ('files','reader','intents','wiki','memory') and provider is None and local['provider'] == 'local'
             model.save_settings(local, path, 'private')
@@ -171,13 +175,15 @@ def run(name, output, *, local=None):
                 env = dict(os.environ, TEST_PORT=str(server.server_port), ARTIFACTS=str(artifacts),
                            CARESPAN_CATALOG=str(CATALOG_ROOT))
                 env['QA_LOCAL'] = '1' if local else ''
+                if name == 'doctor_history':
+                    env['QA_HAS_ARCHIVE'] = '1' if workspace.CATALOG.is_file() else '0'
                 if name == 'intents':
                     env['QA_QUESTIONS'] = j([q.PREPARE, q.MISSING, q.RECEIVED, q.NEXT, q.TRIPLE])
                 if name == 'formats':
                     env['QA_FILES'] = folder
                 if name in ('reader','demo','intents','recovery'):
                     env['TEST_INVITES'] = j([p['path'] for p in patients])
-                with app.patient_site(server, 0 if name in ('site', 'demo', 'reader', 'intents','recovery') else None) as site:
+                with app.patient_site(server, 0 if name in ('site', 'demo', 'reader', 'intents','recovery', 'doctor_flow', 'care_sync') else None) as site:
                     env['TEST_PATIENT_PORT'] = str(site.server_port) if site else ''
                     subprocess.run(['node', str(ROOT / 'tests' / (script + '.cjs'))], env=env, check=True)
                 if name in ('files', 'formats','wiki','portfolio'):

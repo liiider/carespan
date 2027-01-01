@@ -6,6 +6,8 @@ import mimetypes
 import os
 import re
 import shutil
+import secrets
+import tempfile
 import sqlite3
 import sys
 import threading
@@ -20,6 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+import briefing
+import demo_seed
 import budgets
 import care
 import chat
@@ -52,9 +56,29 @@ WEB = HERE / 'web'
 LIMIT = 29 * 1024 * 1024
 
 
+@contextmanager
+def care_transaction(c, write, *, notify=True):
+    """业务变更和版本标记一起提交。两端共用工作库，回滚不会唤醒其他页面。"""
+    with c:
+        c.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+        before = c.total_changes
+        yield
+        if write and notify and c.total_changes != before:
+            c.execute("INSERT OR REPLACE INTO meta VALUES('care_revision',hex(randomblob(12)))")
+
+
+def care_revision(s, _):
+    s.medical()
+    row = s.db.execute("SELECT value FROM meta WHERE key='care_revision'").fetchone()
+    return row[0] if row else ''
+
+
 def home(s, _):
     data = {'role': 'doctor' if s.doctor else 'patient', 'today': day(), 'programs': programs.programs(s)}
+    mode = getattr(s, 'deployment_mode', 'private')
+    data.update(deployment_mode=mode, demo_cloud=mode=='demo_cloud')
     if s.doctor:
+        data['care_revision'] = care_revision(s, {})
         data['doctor'] = care.profile(s.db)
         data['reminder_hours'] = workload.reminder_hours(s)
         data['threads'] = chat.list_threads(s, {})
@@ -63,14 +87,22 @@ def home(s, _):
     return data
 
 
+WORK_READ = {'today': briefing.today, 'case-workspace': briefing.case_workspace,
+             'artifact': briefing.artifact, 'delegations': briefing.delegations}
+WORK_WRITE = {'workspace-run': briefing.workspace_run, 'extract-run': briefing.extract_attachment,
+              'extract-confirm': briefing.confirm, 'demo-reset': demo_seed.reset}
+
 READ = {
+    **WORK_READ,
     'home': home,
+    'care-revision': care_revision,
     'invites': care.invites,
     'workbench': care.workbench,
     'program': programs.get_program,
     'statistics': programs.statistics,
     'people': care.people,
     'person': care.person,
+    'case-timeline': inbox.case_timeline,
     'overview': care.overview,
     'task': care.task_detail,
     'recipients': followup.recipients,
@@ -97,6 +129,7 @@ READ = {
 
 
 WRITE = {
+    **WORK_WRITE,
     'doctor-profile': care.save_profile,
     'reminder-settings': workload.configure,
     'invite-create': care.invite_create,
@@ -164,6 +197,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', kind)
         self.send_header('Cache-Control', 'no-store')
+        if kind.startswith('text/event-stream'):
+            self.send_header('X-Accel-Buffering', 'no')
+        if getattr(self,'visitor_cookie',None):
+            self.send_header('Set-Cookie', self.visitor_cookie)
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; "
@@ -206,6 +243,9 @@ class Handler(BaseHTTPRequestHandler):
             self.gone = True
 
     def request_data(self, url, limit=LIMIT):
+        if hasattr(self, 'parsed_body'):
+            require(int(self.headers.get('Content-Length',0)) <= limit, '请求过大',413)
+            return self.parsed_body
         if self.command == 'GET':
             return {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
         require(self.headers.get_content_type() == 'application/json', '请求格式须为 JSON', 415)
@@ -235,11 +275,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def public_api(self, name, url):
         post = self.command == 'POST'
+        if name == 'demo-upload':
+            data = self.request_data(url, LIMIT)
+            require(post and self.server.deployment_mode == 'demo_cloud', '地址无效', 404)
+            with closing(connect(self.server.db_path)) as c, care_transaction(c, True):
+                scope = Scope(c, 'doctor')
+                scope.deployment_mode = self.server.deployment_mode
+                pending = demo_seed.upload(scope, data)
+            if self.server.provider['provider'] == 'openai':
+                self.server.after_upload([pending])
+            return self.send_json({'ok': True})
+        if name == 'submit':
+            name = 'task-submit'
         if (name, post) in (('task', False), ('task-upload', True), ('task-submit', True), ('task-receipt', True)):
             data = self.request_data(url, LIMIT if name == 'task-upload' else 65536)
-            with closing(connect(self.server.db_path)) as c, c:
-                c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
-                result = followup.public_task(c, name, data, self.cookie(f'device_binding_{self.server.server_port}'))
+            with closing(connect(self.server.db_path)) as c:
+                with care_transaction(c, post, notify=name == 'task-submit'):
+                    marker = self.server.upload_marker(c, name)
+                    result = followup.public_task(c, name, data, self.cookie(f'device_binding_{self.server.server_port}'))
+                    pending = self.server.uploaded(c, marker)
+                self.server.after_upload(pending)
             return self.send_json(result)
         require((name, post) in (('invite', False), ('invite-submit', True), ('invite-claim', True)),
                 '地址无效', 404)
@@ -248,8 +303,7 @@ class Handler(BaseHTTPRequestHandler):
         key = f'invite_{self.server.server_port}_{care.digest(token)[:16]}'
         attrs = '; HttpOnly; SameSite=Lax; Path=/api/public/'
         cookie = None
-        with closing(connect(self.server.db_path)) as c, c:
-            c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
+        with closing(connect(self.server.db_path)) as c, care_transaction(c, post):
             item = care.public_invite(c, token, self.cookie(key))
             if not post:
                 result = care.public_status(c, item)
@@ -270,15 +324,18 @@ class Handler(BaseHTTPRequestHandler):
         data = self.request_data(url, LIMIT if name == 'upload' else 65536)
         cookie = None
         with closing(connect(self.server.db_path)) as c:
-            with c:
-                c.execute('BEGIN IMMEDIATE')
+            # 前台回查只读本机绑定可见的进度，不续期、不写入、不暴露工作库版本。
+            watching = name == 'session' and not post and data.get('watch') == '1'
+            with care_transaction(c, not watching, notify=name in ('handoff', 'unbind')):
+                marker = self.server.upload_marker(c, name)
                 device = care.binding(c, token)
                 require((name, post) in (('session', False), ('unbind', True), ('chat', True), ('exit', True),
                                         ('upload', True), ('handoff', True), ('handoff-receipt', True)),
                         '地址无效', 404)
                 bid = device['id']
-                c.execute('UPDATE device_binding SET last_seen=? WHERE id=?', (stamp(), bid))
-                c.execute('DELETE FROM staged_file WHERE expires<=?', (stamp(),))
+                if not watching:
+                    c.execute('UPDATE device_binding SET last_seen=? WHERE id=?', (stamp(), bid))
+                    c.execute('DELETE FROM staged_file WHERE expires<=?', (stamp(),))
                 if name == 'session':
                     result = care.consult_session(c, device, data.get('eid'))
                 elif name == 'unbind':
@@ -302,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
                         result = followup.consultation(c, key, device['member'], name, data)
                         if name == 'exit':
                             self.server.round_history(key, clear=True)
+                pending = self.server.uploaded(c, marker)
+            self.server.after_upload(pending)
             if name == 'unbind':
                 self.server.purge_inactive(c)
             if name == 'chat' and prepared:
@@ -320,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
         post = self.command == 'POST'
         cookie_name = f'demo_{self.server.server_port}_{role}'
         token = self.cookie(cookie_name)
-        path = f'Path=/api/{role}/; HttpOnly; SameSite=Strict'
+        path = ('Path=/api/' if role=='doctor' else f'Path=/api/{role}/') + '; HttpOnly; SameSite=Strict'
         with closing(connect(self.server.db_path)) as c:
             if name in ('code', 'login'):
                 require(post, '请提交登录表单', 405)
@@ -334,6 +393,36 @@ class Handler(BaseHTTPRequestHandler):
                 return
             owner = owner_for(c, role, token)
             s = Scope(c, owner, legacy_qa=self.server.legacy_qa, session_owner=partial(owner_for, c, role, token))
+            s.deployment_mode = self.server.deployment_mode
+            if name in ('workspace-run','workspace-run-stream','extract-run'):
+                stream = name == 'workspace-run-stream'
+                s.medical()
+                require(post, '请提交任务', 405)
+                if stream:
+                    self.emit('progress',dict(step='正在查阅患者病程…'))
+                if s.deployment_mode == 'demo_cloud':
+                    if name != 'extract-run' and data.get('mode') == 'visit_brief':
+                        self.server.wait_for_reports(integer(data.get('eid')))
+                        s.revalidate()
+                    s.demo_provider = self.server.provider
+                if stream:
+                    result = briefing.workspace_run(s,data,care_transaction,
+                                emit=lambda step: self.emit('progress',dict(step=step)))
+                    return self.emit('done',result)
+                return self.send_json(WRITE[name](s,data,care_transaction))
+            if name.startswith('attachment/'):
+                require(not post, '下载请求无效',405)
+                with care_transaction(c, False):
+                    s.medical()
+                    aid = integer(name.split('/')[1])
+                    row = c.execute('SELECT eid FROM attachment WHERE id=?',(aid,)).fetchone()
+                    require(row and row[0], '未找到原件',404)
+                    a = briefing.original(s,row[0],aid)
+                kind = mimetypes.guess_type(a['name'])[0]
+                if kind not in ('image/jpeg','image/png','image/webp','application/pdf'):
+                    return self.send_file(a['body'],a['name'])
+                self.headers_out(200,len(a['body']),kind)
+                return self.wfile.write(a['body'])
             if name in ('case-draft', 'extract-readings', 'compare-create'):
                 s.medical()
                 require(post, '请提交起草请求', 405)
@@ -344,10 +433,23 @@ class Handler(BaseHTTPRequestHandler):
                               'compare-create': comparison.create}[name]
                     result = action(s, data, self.server.provider)
                 return self.send_json(result)
+            if name in ('demo-upload-link', 'model-test'):
+                s.medical()
+                require(post and s.deployment_mode == 'demo_cloud', '仅线上体验可用', 403)
+                if name == 'demo-upload-link':
+                    with care_transaction(c, True, notify=False):
+                        result = demo_seed.upload_link(s, data)
+                    return self.send_json(result)
+                require(self.server.fixed_provider is None, '模型配置已锁定', 409)
+                with model_store.lock:
+                    cfg = model.demo_candidate(data, self.server.db_path)
+                return self.send_json(model.test_connection(cfg))
             if name == 'model-settings':
                 s.medical()
                 if self.server.fixed_provider is not None:
                     require(not post, '模型配置已锁定', 409)
+                    if self.server.visitor:
+                        return self.send_json(model.demo_readonly(self.server.provider))
                     return self.send_json({'fixed': True, 'deployment_mode': self.server.deployment_mode, **public_model(self.server.provider)})
                 if post:
                     return self.send_json(public_model(model.save_settings(data, self.server.db_path, self.server.deployment_mode)))
@@ -393,16 +495,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(source, filename)
             methods = WRITE if post else READ
             require(name in methods, '没有这个操作', 404)
-            with c:
-                c.execute('BEGIN IMMEDIATE' if post else 'BEGIN')
+            with care_transaction(c, post):
                 result = methods[name](s, data)
             if name in ('asset-upload', 'asset-state') and result.get('state') == '排队中':
                 self.server.parser.wake()
-            if name in ('end', 'binding-revoke', 'invite-review', 'invite-revoke'):
+            if name in ('end', 'demo-reset', 'binding-revoke', 'invite-review', 'invite-revoke'):
                 self.server.purge_inactive(c)
             if name == 'home':
                 result['ai'] = public_model(self.server.provider)
                 if s.doctor:
+                    result.update(public_url=self.server.public_url, host=self.server.bind_host)
                     result['patient_port'] = self.server.patient_port
                     result['legacy_qa'] = self.server.legacy_qa
             self.send_json(result)
@@ -411,25 +513,42 @@ class Handler(BaseHTTPRequestHandler):
         self.gone = self.streaming = False
         try:
             host = self.headers.get('Host', '')
-            require(host in (f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'),
-                    '仅限本机访问', 403)
+            origin = 'http://' + host
+            if self.server.public_url and host == urlsplit(self.server.public_url).netloc:
+                origin = self.server.public_url
+            else:
+                allowed = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
+                if self.server.bind_host != '127.0.0.1' and not self.server.public_url:
+                    allowed.add(f'{self.connection.getsockname()[0]}:{self.server.server_port}')
+                require(host in allowed,
+                        '访问地址未配置', 403)
             if self.command == 'POST':
-                require(self.headers.get('Origin', 'http://' + host) == 'http://' + host and
+                require(self.headers.get('Origin', origin) == origin and
                         self.headers.get('Sec-Fetch-Site') != 'cross-site', '仅支持同源提交', 403)
             url = urlsplit(self.path)
             entry = re.fullmatch(r'/api/(public|consult)/([a-z-]+)', url.path)
             patient_page = url.path == '/consult' or url.path.startswith(('/invite/', '/t/'))
+            demo_page = self.server.deployment_mode == 'demo_cloud' and re.fullmatch(
+                r'/demo-upload/[A-Za-z0-9_-]{24}', url.path)
+            patient_page = patient_page or demo_page
             if self.server.patient_only:
-                allowed = (url.path == '/consult' or url.path in PATIENT_STATIC
+                allowed = (demo_page or url.path == '/consult' or url.path in PATIENT_STATIC
                            or re.fullmatch(r'/(?:invite|t)/[A-Za-z0-9_-]{43}', url.path))
                 require(entry or (allowed and self.command == 'GET'), '地址无效', 404)
             elif self.server.patient_port:
                 require(not entry and not patient_page, '请使用医生提供的患者入口', 404)
             if entry:
                 self.server.limit_requests(self.client_address[0])
+            if self.server.sandbox and (url.path.startswith('/api/') or patient_page or
+                                        url.path in ('/','/doctor','/doctor/')):
+                self.server = self.server.sandbox.select(self,url,entry,patient_page)
+            if entry:
                 if entry[1] == 'public':
                     return self.public_api(entry[2], url)
                 return self.consult_api(entry[2], url)
+            short = url.path[5:] if url.path.startswith('/api/') else ''
+            if short in WORK_READ or short in WORK_WRITE or short == 'home' or re.fullmatch(r'attachment/[0-9]+',short):
+                return self.api('doctor',short,url)
             match = re.fullmatch(r'/api/(doctor|patient)/([a-z-]+)', url.path)
             if match:
                 if match[1] == 'patient' and not self.server.legacy_qa:
@@ -440,7 +559,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.patient_page('entry.html')
             if url.path == '/local-status':
                 return self.send_json(identity(self.server.db_path, self.server.provider, self.server.legacy_qa,
-                                               self.server.deployment_mode, self.server.patient_port))
+                                               self.server.deployment_mode, self.server.patient_port,
+                                               self.server.bind_host, self.server.public_url,
+                                               bool(self.server.sandbox)))
             if url.path in ('/patient', '/patient/') and not self.server.legacy_qa:
                 return self.patient_page('patient-entry.html')
             if url.path in ('/', '/doctor', '/patient', '/doctor/', '/patient/'):
@@ -459,6 +580,10 @@ class Handler(BaseHTTPRequestHandler):
             print('业务请求处理失败，未记录请求内容。', file=sys.stderr)
             self.error_out('操作失败，请重试', 500)
 
+        finally:
+            if getattr(self.server,'visitor',False):
+                self.server.sandbox.release(self.server)
+
     def error_out(self, reason, status):
         if self.streaming:
             self.emit('error', {'error': reason})
@@ -469,25 +594,17 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = process
 
 
-class Server(ThreadingHTTPServer):
-    patient_only = False
-    patient_port = None
-    parser = None
+class Runtime:
+    visitor = False
 
-    def serve_forever(self, poll_interval=0.5):
-        if not self.patient_only:
-            with closing(connect(self.db_path)) as c:
-                if c.execute('SELECT 1 FROM kb_job WHERE finished IS NULL LIMIT 1').fetchone():
-                    self.parser.wake()
-        return super().serve_forever(poll_interval)
-
-    def server_close(self):
-        if self.parser:
-            self.parser.stop()
-        super().server_close()
-
-    def handle_error(self, request, client_address):
-        print('连接处理失败，未记录请求内容。', file=sys.stderr)
+    def setup_workspace(self,path):
+        self.db_path = Path(path).resolve()
+        self.parser = parse_jobs.Queue(self.db_path)
+        self.guard = threading.Lock()
+        self.report_jobs = {}
+        self.inference_locks = [threading.Lock() for _ in range(64)]
+        self.rounds = OrderedDict()
+        self.attempts = {}
 
     @property
     def provider(self):
@@ -527,6 +644,56 @@ class Server(ThreadingHTTPServer):
             self.rounds[key] = (time.monotonic(), messages)
             self.rounds.move_to_end(key)
 
+    def upload_marker(self, c, name):
+        if (self.deployment_mode=='demo_cloud' and name in ('task-submit','handoff')
+                and os.getenv('CARESPAN_DEMO_AUTO_EXTRACT')=='1'):
+            return c.execute('SELECT coalesce(max(id),0) FROM attachment').fetchone()[0]
+
+    def uploaded(self, c, marker):
+        if marker is not None:
+            return c.execute('SELECT eid,id FROM attachment WHERE id>? ORDER BY id',(marker,)).fetchall()
+
+    def wait_for_reports(self, eid):
+        # 只等待点击更新时同一入组已在识别的图片，不持有数据库事务。
+        with self.guard:
+            events = list(self.report_jobs.get(eid, ()))
+        deadline = time.monotonic() + 20
+        for done in events:
+            done.wait(max(0, deadline - time.monotonic()))
+
+    def after_upload(self, pending):
+
+        def worker():
+            with closing(connect(self.db_path)) as db:
+                scope = Scope(db, 'doctor')
+                scope.deployment_mode = self.deployment_mode
+                scope.demo_provider = self.provider
+                for eid, aid in pending:
+                    try:
+                        briefing.extract_attachment(scope,dict(eid=eid,attachment_id=aid),care_transaction)
+                    except (Fault, sqlite3.Error):
+                        continue
+        if not pending:
+            return
+        eids = {eid for eid, _ in pending}
+        done = threading.Event()
+        with self.guard:
+            for eid in eids:
+                self.report_jobs.setdefault(eid, set()).add(done)
+
+        def run():
+            try:
+                worker()
+            finally:
+                with self.guard:
+                    for eid in eids:
+                        self.report_jobs[eid].discard(done)
+                        if not self.report_jobs[eid]:
+                            del self.report_jobs[eid]
+                done.set()
+
+        threading.Thread(target=run, daemon=True).start()
+
     def purge_inactive(self, c):
         with self.guard:
             keys = tuple(self.rounds)
@@ -547,6 +714,157 @@ class Server(ThreadingHTTPServer):
             window.append(now)
 
 
+class Server(Runtime, ThreadingHTTPServer):
+    sandbox = None
+    patient_only = False
+    patient_port = None
+    parser = None
+
+    def serve_forever(self, poll_interval=0.5):
+        if not self.patient_only:
+            with closing(connect(self.db_path)) as c:
+                if c.execute('SELECT 1 FROM kb_job WHERE finished IS NULL LIMIT 1').fetchone():
+                    self.parser.wake()
+        return super().serve_forever(poll_interval)
+
+    def service_actions(self):
+        super().service_actions()
+        if self.sandbox:
+            self.sandbox.cleanup()
+
+    def server_close(self):
+        if self.sandbox:
+            self.sandbox.close()
+        if self.parser:
+            self.parser.stop()
+        super().server_close()
+
+    def handle_error(self, request, client_address):
+        print('连接处理失败，未记录请求内容。', file=sys.stderr)
+
+class Visitor(Runtime):
+    visitor = True
+    legacy_qa = False
+    patient_port = None
+    deployment_mode = 'demo_cloud'
+    fixed_provider = True  # 复用只读模型设置入口
+
+    def __init__(self, pool, path):
+        self.sandbox = pool
+        host = pool.host
+        self.server_port = host.server_port
+        self.public_url, self.bind_host = host.public_url, host.bind_host
+        self.active = 0
+        self.setup_workspace(path)
+
+    @property
+    def provider(self):
+        return self.sandbox.host.provider
+
+
+class DemoSandbox:
+    def __init__(self, host):
+        self.host = host
+        self.guard = threading.Lock()
+        self.visitors = {}
+        self.folder = host.db_path.parent / ('.'+host.db_path.stem+'-visitors')
+        self.folder.mkdir(mode=0o700,exist_ok=True)
+        self.next_cleanup = 0
+        # 始终从全新虚构种子生成，绝不复制宿主的会话、上传或个人设置。
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            seed = initialize(Path(tmp)/'demo-template.sqlite3','demo')
+            check_deployment(seed,'demo_cloud',mount=True)
+            with closing(connect(seed)) as db:
+                db.execute('PRAGMA journal_mode=DELETE')
+            seed.chmod(0o400)
+            self.template = self.folder / seed.name
+            seed.replace(self.template)
+        self.cleanup()
+
+    def paths(self):
+        return [p for p in self.folder.glob('demo-s-*.sqlite3') if
+                re.fullmatch(r'demo-s-[a-f0-9]{48}',p.stem) and not p.is_symlink() and p.is_file()]
+
+    def cleanup(self):
+        now = time.time()
+        if now < self.next_cleanup:
+            return
+        with self.guard:
+            self.next_cleanup = now+60
+            for path in self.paths():
+                visitor = self.visitors.get(path)
+                if path.stat().st_mtime > now-86400 or (visitor and (visitor.active or visitor.report_jobs)):
+                    continue
+                if visitor:
+                    visitor.parser.stop()
+                    del self.visitors[path]
+                for suffix in ('','-wal','-shm','-journal'):
+                    Path(str(path)+suffix).unlink(missing_ok=True)
+
+    def close(self):
+        for visitor in list(self.visitors.values()):
+            visitor.parser.stop()
+
+    def release(self, visitor):
+        with self.guard:
+            visitor.active -= 1
+
+    def mobile_path(self, kind, token):
+        # 手机仅携带一次性链接或设备凭据。定位后仍由各业务接口校验权限、过期与消费状态。
+        require(isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9_-]{24,43}',token),'链接无效',410)
+        sql = {'demo':'SELECT 1 FROM meta WHERE key=?',
+               'invite':'SELECT 1 FROM invite WHERE token_hash=?',
+               'task':'SELECT 1 FROM task_link WHERE token_hash=?',
+               'device':'SELECT 1 FROM device_binding WHERE token_hash=?'}[kind]
+        key = ('demo-upload:' if kind=='demo' else '')+care.digest(token)
+        for path in self.paths():
+            if path.stat().st_mtime <= time.time()-86400:
+                continue
+            with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+                if db.execute(sql,(key,)).fetchone():
+                    return path
+        raise Fault('链接已失效或设备未绑定',410)
+
+    def select(self, handler, url, entry, patient_page):
+        cookie = f'visitor_{self.host.server_port}'
+        token = handler.cookie(cookie)
+        mobile = None
+        if entry or patient_page:
+            if url.path=='/consult' or (entry and entry[1]=='consult'):
+                mobile = ('device', handler.cookie(f'device_binding_{self.host.server_port}'))
+            else:
+                if entry:
+                    handler.parsed_body = handler.request_data(url)
+                    link = handler.parsed_body.get('token')
+                else:
+                    link = url.path.split('/')[-1]
+                kind = 'demo' if 'demo-upload' in url.path else 'invite' if 'invite' in url.path else 'task'
+                mobile = (kind,link)
+        with self.guard:
+            if mobile:
+                path = self.mobile_path(*mobile)
+            else:
+                path = self.folder/f'demo-s-{token}.sqlite3' if re.fullmatch('[a-f0-9]{48}',token) else None
+                if not path or path.is_symlink() or not path.is_file() or path.stat().st_mtime<=time.time()-86400:
+                    require(handler.command=='GET' and url.path in ('/','/doctor','/doctor/'),'请重新打开医生入口',401)
+                    self.host.limit_requests(handler.client_address[0])
+                    token = secrets.token_hex(24)
+                    path = self.folder/f'demo-s-{token}.sqlite3'
+                    with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+                        copy = Path(tmp)/'visitor.sqlite3'
+                        shutil.copyfile(self.template,copy)
+                        copy.chmod(0o600)
+                        copy.replace(path)
+                secure = '; Secure' if self.host.public_url.startswith('https://') else ''
+                handler.visitor_cookie = f'{cookie}={token}; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax{secure}'
+            os.utime(path,None)
+            if path not in self.visitors:
+                self.visitors[path] = Visitor(self,path)
+            visitor = self.visitors[path]
+            visitor.active += 1
+            return visitor
+
+
 def check_mode(path, legacy_qa):
     if legacy_qa:
         path = Path(path)
@@ -555,19 +873,48 @@ def check_mode(path, legacy_qa):
                 '旧版回归须使用独立的 qa- 工作库')
 
 
-def make_server(path, port, provider=None, *, legacy_qa=False, deployment_mode='private'):
+def check_deployment(path, mode, *, mount=False):
+    path = Path(path)
+    require(mode in ('private','cloud','demo_cloud'), '部署模式无效')
+    if mode == 'demo_cloud':
+        require(path.stem.startswith(('demo-', 'qa-')) and not path.is_symlink()
+                and (not path.exists() or path.is_file() and path.stat().st_nlink==1),
+                '演示模式须使用独立的 demo- 或 qa- 工作库')
+    if mount and (mode=='demo_cloud' or path.is_file()):
+        require(path.is_file(),'请先初始化演示工作库')
+        with closing(connect(path)) as c, c:
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+                require(mode!='demo_cloud','请先初始化演示工作库')
+                return
+            marked = c.execute("SELECT 1 FROM meta WHERE key='demo_cloud' AND value='1'").fetchone()
+            if mode == 'demo_cloud':
+                if not marked:
+                    c.execute("INSERT OR REPLACE INTO meta VALUES('demo_cloud','1')")
+            else:
+                require(not marked, '演示服务工作库不能挂入其他部署模式')
+
+
+def make_server(path, port, provider=None, *, legacy_qa=False, deployment_mode='private',
+                host='127.0.0.1', public_url='', demo_sandbox=False):
+    require(not demo_sandbox or deployment_mode=='demo_cloud' and not legacy_qa,'独立访客库仅支持线上演示')
+    require(deployment_mode == 'demo_cloud' or (host == '127.0.0.1' and not public_url),
+            '仅线上体验支持指定外部访问地址')
+    public_url = public_url.rstrip('/')
+    if public_url:
+        require(re.fullmatch(r'https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?', public_url)
+                and 0 < int(urlsplit(public_url).netloc.partition(':')[2] or 80) <= 65535,
+                '请填写完整的 HTTP 或 HTTPS 访问地址，不含路径')
     check_mode(path, legacy_qa)
-    require(deployment_mode in ('private', 'cloud'), '部署模式无效')
-    server = Server(('127.0.0.1', port), Handler)
+    check_deployment(path, deployment_mode, mount=True)
+    server = Server((host, port), Handler)
+    server.public_url = public_url
+    server.bind_host = host
     server.legacy_qa = legacy_qa
-    server.db_path = Path(path).resolve()
-    server.parser = parse_jobs.Queue(server.db_path)
+    server.setup_workspace(path)
     server.deployment_mode = deployment_mode
-    server.guard = threading.Lock()
-    server.inference_locks = [threading.Lock() for _ in range(64)]
-    server.rounds = OrderedDict()
-    server.attempts = {}
     server.fixed_provider = provider
+    if demo_sandbox:
+        server.sandbox = DemoSandbox(server)
     return server
 
 
@@ -581,6 +928,7 @@ def patient_site(service, port):
             '独立患者入口只用于普通模式')
     with make_server(service.db_path, port, service.fixed_provider, deployment_mode=service.deployment_mode) as site:
         site.patient_only = True
+        site.report_jobs = service.report_jobs
         site.guard, site.rounds = service.guard, service.rounds
         service.patient_port = site.server_port
         worker = threading.Thread(target=site.serve_forever, kwargs={'poll_interval': 0.05})
@@ -597,22 +945,28 @@ def public_model(cfg):
     return {'provider': cfg.get('provider', 'local'), 'model': cfg['model']}
 
 
-def identity(path, provider, legacy_qa=False, deployment_mode='private', patient_port=None):
+def identity(path, provider, legacy_qa=False, deployment_mode='private', patient_port=None,
+             host='127.0.0.1', public_url='', demo_sandbox=False):
     data = {'app': 'carespan', 'workspace': Path(path).stem, 'ai': public_model(provider),
             'legacy_qa': legacy_qa, 'deployment_mode': deployment_mode}
+    if deployment_mode == 'demo_cloud':
+        data.update(host=host, public_url=public_url.rstrip('/'))
+    if demo_sandbox:
+        data['demo_sandbox'] = True
     if patient_port:
         data['patient_port'] = patient_port
     return data
 
 
-def same_server(path, port, provider=None, legacy_qa=False, deployment_mode='private', patient_port=None):
+def same_server(path, port, provider=None, legacy_qa=False, deployment_mode='private', patient_port=None,
+                host='127.0.0.1', public_url=''):
     try:
         with closing(http.client.HTTPConnection('127.0.0.1', port, timeout=2)) as client:
             client.request('GET', '/local-status')
             res = client.getresponse()
             return res.status == 200 and json.loads(res.read(512)) == identity(
                 path, provider or model.demo_configuration(db_path=path, deployment_mode=deployment_mode),
-                legacy_qa, deployment_mode, patient_port)
+                legacy_qa, deployment_mode, patient_port, host, public_url)
     except (OSError, http.client.HTTPException, ValueError):
         return False
 
@@ -628,24 +982,33 @@ def show_links(port, launch, legacy_qa=False):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description='随桥 CareSpan · 医患随访')
+    parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--public-url', default='')
     parser.add_argument('--port', type=int, default=8976)
     parser.add_argument('--patient-port', type=int, help='另开仅供建档、任务和咨询的本机端口')
     parser.add_argument('--db', default='main', help='工作库名称。已存在则继续使用')
-    parser.add_argument('--initial', choices=['blank', 'empty', 'joined', 'pending', 'answered'], default='pending',
+    parser.add_argument('--initial', choices=['demo', 'blank', 'empty', 'joined', 'pending', 'answered'], default='pending',
                         help='blank 不导入示例方案或扩展资料，适合从零查阅知识')
     parser.add_argument('--open', action='store_true')
     parser.add_argument('--legacy-qa', action='store_true', help='仅在独立 qa- 工作库中启用旧患者端回归')
-    parser.add_argument('--deployment-mode', choices=['private', 'cloud'], default='private')
+    parser.add_argument('--deployment-mode', choices=['private', 'cloud', 'demo_cloud'], default='private')
     parser.add_argument('--local-model', action='store_true', help='仅使用已有局域网模型')
+    parser.add_argument('--demo-sandbox',action='store_true',help='线上体验按浏览器分配独立演示库')
     args = parser.parse_args()
+    if args.demo_sandbox and (args.deployment_mode!='demo_cloud' or args.patient_port is not None or args.legacy_qa):
+        parser.error('--demo-sandbox 仅支持 demo_cloud 单端口演示')
     if not 0 <= args.port <= 65535:
         parser.error('请输入有效的本机端口')
+    if args.patient_port is not None and (args.public_url or args.host != '127.0.0.1'):
+        parser.error('公网或局域网演示请使用同一端口')
     if args.patient_port is not None and (args.legacy_qa or not 0 <= args.patient_port <= 65535
                                          or args.port and args.patient_port == args.port):
         parser.error('普通模式可使用不同的本机患者端口')
     try:
         path = working_path(args.db)
         check_mode(path, args.legacy_qa)
+        check_deployment(path, args.deployment_mode)
+        require(args.deployment_mode != 'demo_cloud' or not args.local_model,'演示模式不使用内网配置')
         provider = None
         if args.local_model:
             try:
@@ -656,12 +1019,13 @@ def main():
                 provider = model.disabled(args.deployment_mode, '内网模型配置不可用')
         initialize(path, args.initial)
         server = make_server(path, args.port, provider, legacy_qa=args.legacy_qa,
-                             deployment_mode=args.deployment_mode)
+                             deployment_mode=args.deployment_mode, host=args.host, public_url=args.public_url, demo_sandbox=args.demo_sandbox)
     except Fault as error:
         parser.error(error.reason)
     except OSError as error:
         if error.errno == errno.EADDRINUSE:
-            if same_server(path, args.port, provider, args.legacy_qa, args.deployment_mode, args.patient_port):
+            if not args.demo_sandbox and same_server(path, args.port, provider, args.legacy_qa, args.deployment_mode, args.patient_port,
+                           args.host, args.public_url):
                 print('随桥已经运行，继续使用同一工作库。')
                 show_links(args.port, args.open, args.legacy_qa)
                 return

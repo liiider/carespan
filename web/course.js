@@ -1,7 +1,8 @@
 import {
   actions, area, badge, button, esc, field, foot, forms, get, modal, options, post, state, toast, url, values,
 } from './ui.js'
-import { showDocument } from './records.js'
+import { preview, recordBasis, showDocument } from './records.js'
+import { journeyContext, stagePlan } from './case-stage.js'
 import { bindHistory, historyControls, historyFilter } from './history.js'
 
 const item = (x, label) => button('open-todo', esc(label), 'plain', `data-id="${x.todo}"`)
@@ -21,30 +22,40 @@ export function changesPanel(c, eid) {
     `<details><summary>另有 ${items.length - 3} 项记录</summary>${items.slice(3).join('')}</details>` : '')
 }
 
-function summary(c, eid) {
-  const latest = c.recent[0], previous = c.recent[1]
+function summary(data) {
+  const { course: c, enrollment: { id: eid }, submissions } = data
+  const [latest, previous] = submissions
   const compare = changesPanel(c, eid)
-  const describe = x => `<div class="quick-fact">${item(x, x.title)}<small>${time(x.created)} 提交</small>
-      <p>${esc((x.question || x.summary).slice(0, 180))}</p></div>`
+  const missing = c.missing.filter(m => m.document || m.todo)
+  const evidence = m => {
+    if (!m.document) return item(m, '查看详情')
+    const report = c.reports.find(r => r.id === m.document)
+    return report?.file ? preview(report.file) : source(eid, m.document, '查看来源')
+  }
+  const describe = x => {
+    const link = x.todo ? item(x, x.title) :
+      button('case-task', esc(x.title), 'plain', `data-eid="${eid}" data-id="${x.task}"`)
+    return `<div class="quick-fact submission">${link}<small>${time(x.at)} ${x.kind === 'handoff' ? '转交' : '提交'}</small>
+      ${x.summary ? `<p>${esc(x.summary.slice(0, 180))}${x.summary.length > 180 ? '…' : ''}</p>` : ''}</div>`
+  }
   return `<div class="course-overview"><div>
     <h3>${c.changes.some(x => x.previous) || previous ? '上次以来' : '近期情况'}</h3>
-    ${compare || (latest ? describe(latest) : '<p class="muted">暂无患者提交</p>')}
-    ${compare && latest?.question ? describe(latest) : ''}
+    ${latest ? describe(latest) : '<p class="muted">暂无患者提交</p>'}
+    ${compare}
     ${!compare && previous ? `<details><summary>对照上次提交</summary>${describe(previous)}</details>` : ''}
+    ${c.reports.slice(0, 2).map(x => `<div class="quick-fact">${x.file ? preview(x.file, x.headline) : source(eid, x.id, x.headline)}
+      <small>报告日期　${time(x.occurred)} · ${source(eid, x.id, '档案详情')}</small></div>`).join('')}
+  </div><div><h3>医生记录与反馈</h3>
     ${c.notes.slice(0, 2).map(x => `<div class="quick-fact">${badge(x.category || '待核对')}
-      ${source(eid, x.id, x.headline)}<small>${time(x.occurred || x.created)}${x.occurred ? '' : ' 登记'}</small></div>`).join('')}
-    ${c.reports.slice(0, 2).map(x => `<div class="quick-fact">${source(eid, x.id, x.headline)}
-      <small>报告 · ${time(x.occurred)} · 未解析</small></div>`).join('')}
-    ${c.count < 2 && !c.changes.some(x => x.previous) ? '<small>缺少可对照的上次记录</small>' : ''}
+      ${source(eid, x.id, x.headline)}<small>${time(x.occurred || x.created)}${x.occurred ? '' : ' 登记'}　${recordBasis(x, data)}</small></div>`).join('')}
+    ${c.feedback.slice(0, 1).map(x => `<div class="quick-fact"><small>上次反馈 · ${time(x.created)} · ${x.visible_to_patient ? '已公开' : '未公开'}</small>
+      ${item(x, x.content.slice(0, 100))}</div>`).join('')}
+    ${!c.notes.length && !c.feedback.length ? '<p class="muted">暂无记录或反馈</p>' : ''}
   </div><div><h3>待处理 ${badge(c.open.length, c.open.length ? 'warn' : '')}</h3>
     ${c.open.slice(0, 3).map(x => `<p>${item(x, (x.question || x.title).slice(0, 65))} · ${esc(x.state)}</p>`).join('') ||
       '<p class="muted">暂无待处理事项</p>'}
-    ${c.missing.slice(0, 3).map(m => `<small>${esc(m.text)} ${m.document ? source(eid, m.document, '查看来源') : ''}</small>`).join('')}
+    ${missing.slice(0, 3).map(m => `<small>${esc(m.text)} ${evidence(m)}</small>`).join('')}
     ${c.pending.length ? `<small>另有 ${c.pending.length} 项待患者提交</small>` : ''}
-  </div><div><h3>下一步</h3>
-    ${c.plans.map(x => `<p><b>${esc(x.due)}</b>　${esc(x.content)}</p>`).join('') || '<p class="muted">暂未安排</p>'}
-    ${c.feedback.slice(0, 1).map(x => `<div class="quick-fact"><small>上次反馈 · ${time(x.created)} · ${x.visible_to_patient ? '已公开' : '未公开'}</small>
-      ${item(x, x.content.slice(0, 100))}</div>`).join('')}
   </div></div>`
 }
 
@@ -55,10 +66,10 @@ export function courseBoard(data) {
     <div class="between"><h2>本次病程</h2><div class="row">
       ${active ? button('write-note', '记录随访', 'btn small', `data-eid="${e.id}"`) : ''}
       <a href="#people/${e.member}" class="plain">长期病程</a></div></div>
-      ${c.count || c.notes.length || c.readings.length || c.reports.length || c.plans.length ?
-        summary(c, e.id) : `<p class="muted mt8">${c.pending.length ?
-          c.pending.length + ' 项待患者提交' : '暂无随访资料'}。可记录本次情况，或发起随访收集资料。</p>`}
-      ${!c.plans.length && data.journey?.plan ? `<p class="muted mt8">历史旅程安排　${esc(data.journey.plan)}</p>` : ''}
+      ${summary(data)}
+      <details class="case-journey course"><summary>患者旅程 · 本次入组${data.journey?.version ? '　' + badge('历史旅程 ' + data.journey.version) : ''}</summary>
+        ${journeyContext(data)}<div class="journey-events"></div></details>
+      ${stagePlan(data)}
       ${c.readings.length ? `<details ${c.readings.length <= 4 ? 'open' : ''} class="measurement-history">
         <summary>监测记录 · ${c.readings.length}</summary>
         ${c.readings.length > 4 ? historyControls('指标、日期或核对依据', '在监测记录中查找',
@@ -91,7 +102,8 @@ actions['source-doc'] = async b => {
   const data = await get('overview', { eid: b.dataset.eid })
   if (!b.isConnected) return
   const doc = data.documents.find(x => x.id === Number(b.dataset.id))
-  if (doc) showDocument(doc, data.enrollment.state === '在管')
+  if (!doc) throw new Error('未找到本次入组的依据档案')
+  showDocument(doc, data)
 }
 
 export function noteFields(sources, metrics = [], old, measuredAt) {

@@ -11,7 +11,7 @@ from programs import save_program
 from care import EXPERIENCE, add_member, dispatch, join, submission
 from core import ARCHIVE_PROGRAM, DEMO_MOBILE, DOCTOR, DOCTOR_DEFAULTS, Scope, member_code, phone_owner, stamp
 
-SCHEMA_VERSION = '11'
+SCHEMA_VERSION = '12'
 SNAPSHOT = {'来源': '虚构成员旅程', '旅程版本': 'v7', '关键信息': 4, '已溯源': 4,
             '说明': '阶段与推荐来自预设资料，问卷结果不改变阶段。'}
 PROTECTED = ('member', 'enrollment', 'task', 'document', 'attachment', 'conversation', 'message', 'notice',
@@ -136,6 +136,10 @@ def upgrade_section(c, version):
     c.execute("UPDATE meta SET value=? WHERE key='schema'", (str(version),))
 
 
+def upgrade_v12(c):
+    upgrade_section(c, 12)
+
+
 def upgrade(c):
     version = schema_version(c)
     if version == SCHEMA_VERSION:
@@ -152,8 +156,9 @@ def upgrade(c):
             upgrade_v3(c)
         if int(version) < 4:
             upgrade_v4(c)
-        for target in range(max(5, int(version) + 1), int(SCHEMA_VERSION) + 1):
+        for target in range(max(5, int(version) + 1), 12):
             upgrade_section(c, target)
+        upgrade_v12(c)
         check_database(c)
     except BaseException:
         c.execute('ROLLBACK TO upgrade_schema')
@@ -245,9 +250,9 @@ def load_journey(c, eid):
 
 
 def populate(c, initial):
-    if initial not in ('blank', 'empty', 'joined', 'pending', 'answered'):
+    if initial not in ('demo', 'blank', 'empty', 'joined', 'pending', 'answered'):
         raise ValueError(initial)
-    imported = initial != 'blank' and CATALOG.is_file()
+    imported = initial not in ('blank', 'demo') and CATALOG.is_file()
     if imported:
         with closing(sqlite3.connect(CATALOG.as_uri() + '?mode=ro', uri=True)) as source:
             source.backup(c)
@@ -257,6 +262,10 @@ def populate(c, initial):
     with c:
         c.executemany('INSERT INTO meta VALUES(?,?)', [('schema', SCHEMA_VERSION), ('initial', initial)])
         c.executemany('INSERT INTO meta VALUES(?,?)', DOCTOR_DEFAULTS.items())
+        if initial == 'demo':
+            import demo_seed
+            demo_seed.seed(c)
+            return
         if initial == 'blank':
             return
         doc, patient = demo_scopes(c)

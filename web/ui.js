@@ -1,4 +1,4 @@
-import { esc, cancel } from './common.js'
+import { esc, cancel, watchVisible } from './common.js'
 export { esc, escape, cancel, submit, foot, fileData, format } from './common.js'
 import { icon } from './icons.js'
 export { icon }
@@ -31,7 +31,7 @@ export function url(name, params = {}) {
   return '/api/' + state.role + '/' + name + (query.size ? '?' + query : '')
 }
 export function patientUrl(path) {
-  const address = new URL(path, location.origin)
+  const address = new URL(path, state.home?.public_url || location.origin)
   if (state.home?.patient_port) address.port = state.home.patient_port
   return address.href
 }
@@ -39,7 +39,9 @@ export async function get(name, params) {
   return api(url(name, params))
 }
 export async function post(name, data = {}) {
-  return api(url(name), data)
+  const result = await api(url(name), data)
+  if (state.role === 'doctor') wakeCare()
+  return result
 }
 export async function api(address, data) {
   const r = await fetch(
@@ -62,6 +64,7 @@ export async function api(address, data) {
 }
 export const services = { openai: 'OpenAI 官方', local: '内网服务器', custom: '自定义' }
 function serviceName(ai) {
+  if (state.home?.demo_cloud && ai.provider === 'openai') return 'OpenAI 兼容服务'
   if (ai.provider === 'disabled') return ai.model
   return ai.provider === 'local' ? services.local : services[ai.provider] + '服务'
 }
@@ -90,6 +93,58 @@ export async function refresh() {
   }
   return data
 }
+
+// 一个页面只查一次工作库版本。每个视图只重读原先有权打开的资源，
+// 已离开的个案、关闭的弹窗和本次保存前发出的请求均不能回写。
+const careViews = new WeakMap()
+let careWatch, writes = 0
+export function watchCare(root, initial, read, paint) {
+  root.dataset.careView = ''
+  careViews.set(root, {
+    read, paint, generation: state.generation, revision: state.home.care_revision,
+    snapshot: JSON.stringify(initial),
+  })
+  careWatch ||= watchVisible(syncCare, () => toast('暂未同步到最新随访记录，正在重试'))
+}
+function wakeCare() {
+  writes++
+  careWatch?.wake()
+}
+async function syncCare() {
+  const nodes = $$('[data-care-view]')
+  if (!nodes.length) {
+    careWatch.stop()
+    careWatch = null
+    return
+  }
+  const start = writes
+  const current = (node, view) => node.isConnected && view === careViews.get(node) &&
+    view.generation === state.generation && start === writes && !document.hidden && !$('[data-busy]')
+  const revision = await get('care-revision')
+  const pending = nodes.map(node => [node, careViews.get(node)])
+    .filter(([node, view]) => view && current(node, view) && view.revision !== revision)
+  if (!pending.length) return
+  // 同一屏的列表与详情一起替换。跨请求又有写入时，放弃这批结果，重新读取。
+  const results = await Promise.all(pending.map(([, view]) => view.read()))
+  if (pending.length > 1 && revision !== await get('care-revision')) {
+    careWatch.wake()
+    return
+  }
+  pending.forEach(([node, view], i) => {
+    if (!current(node, view)) return
+    const data = results[i]
+    const snapshot = JSON.stringify(data)
+    if (snapshot !== view.snapshot) view.paint(data)
+    view.snapshot = snapshot
+    view.revision = revision
+  })
+}
+// 到期、跨日和会话中的确认操作也沿用同一条重读路径。
+export function invalidateCare() {
+  for (const root of $$('[data-care-view]')) careViews.get(root).revision = null
+  wakeCare()
+}
+window.addEventListener('care-changed', invalidateCare)
 export function go(path, replace = false) {
   if (replace) history.replaceState(null, '', '#' + path)
   else if (location.hash !== '#' + path) {
@@ -228,3 +283,51 @@ dialog.addEventListener('click', (ev) => {
     if (ev.clientX < b.left || ev.clientX > b.right || ev.clientY < b.top || ev.clientY > b.bottom) close()
   }
 })
+
+// 已发出的委托不能因断流自动重发。
+export async function runWorkspace(data, target) {
+  if (!target || !window.ReadableStream || !window.TextDecoder) return post('workspace-run',data)
+  const response = await fetch(url('workspace-run-stream'), {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data),
+  })
+  if (!response.ok) {
+    if (response.status===401 && state.home) location.reload()
+    const failure = await response.json().catch(()=>({}))
+    throw new Error(failure.error || '暂时无法查阅资料')
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  const initial = target.textContent
+  let buffer = ''
+  target.classList.add('ws-progress')
+  target.setAttribute('aria-live','polite')
+  try {
+    while (true) {
+      const {done,value} = await reader.read()
+      buffer += decoder.decode(value,{stream:!done})
+      const frames = buffer.split(/\r?\n\r?\n/)
+      buffer = frames.pop()
+      for (const frame of frames) {
+        const event = /^event: (.+)$/m.exec(frame)?.[1]
+        const payload = /^data: (.+)$/m.exec(frame)?.[1]
+        if (!payload) continue
+        const result = JSON.parse(payload)
+        if (event==='error') throw new Error(result.error)
+        if (event==='done') {
+          wakeCare()
+          return result
+        }
+        if (event==='progress' && target.isConnected) {
+          target.textContent = result.step
+          target.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+        }
+      }
+      if (done) throw new Error('连接中断，请刷新查看整理结果')
+    }
+  } finally {
+    reader.cancel().catch(()=>{})
+    target.classList.remove('ws-progress')
+    target.removeAttribute('aria-live')
+    target.textContent = initial
+  }
+}

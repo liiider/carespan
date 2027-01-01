@@ -79,7 +79,7 @@ def normalize_key(value, status=400):
 
 
 def key_file(provider, db_path=None):
-    require(provider in ('openai', 'local', 'custom'), '请选择模型服务')
+    require(provider in ('openai', 'local', 'custom', 'demo_openai'), '请选择模型服务')
     return config_file(db_path).with_name(provider + '.key')
 
 

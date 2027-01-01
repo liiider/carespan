@@ -1,16 +1,17 @@
+import os
 import http.client
 import ipaddress
 import json
 import math
 import socket
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import budgets
 import model_store as store
-from catalog import PRIVATE, j, read
+from catalog import PRIVATE, connect, j, read, scalar
 from core import Fault, require
 
 MODEL_FILE = PRIVATE / 'local-model.json'
@@ -69,7 +70,11 @@ PRIVATE_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in ('10.0.0.0/8', '
 
 
 def check_target(provider, endpoint, mode, status=400):
-    require(mode in ('private', 'cloud'), '部署模式无效', status)
+    require(mode in ('private', 'cloud', 'demo_cloud'), '部署模式无效', status)
+    if mode == 'demo_cloud':
+        require(provider == 'openai', '演示服务仅使用 OpenAI 兼容接口', status)
+        endpoint_url(endpoint, status)
+        return
     if mode == 'cloud':
         return
     reason = '私有模式仅支持本机或内网模型'
@@ -114,8 +119,94 @@ def disabled(mode, reason='模型未启用'):
     return {'provider': 'disabled', 'model': reason, 'deployment_mode': mode}
 
 
+def demo_profile(data):
+    endpoint = endpoint_url(data.get('endpoint') or OPENAI_ENDPOINT)
+    cfg = profile('openai', {'model': data.get('model', 'gpt-4.1-mini')})
+    return dict(provider='openai', model=cfg['model'], endpoint=endpoint)
+
+
+def demo_settings(path):
+    require(path and Path(path).stem.startswith(('demo-', 'qa-')), '需要独立演示工作库')
+    data = demo_data(db_path=path)
+    saved = data.get('profiles', {}).get('openai') if data['provider'] == 'openai' else None
+    env = bool(os.getenv('OPENAI_API_KEY', '').strip())
+    default = dict(endpoint=os.getenv('OPENAI_BASE_URL'), model=os.getenv('CARESPAN_DEMO_MODEL') or 'gpt-4.1-mini')
+    cfg = demo_profile(saved or (default if env else {}))
+    status = store.key_status('demo_openai', cfg['endpoint'], path)
+    if status == 'missing' and saved and cfg['endpoint'] == OPENAI_ENDPOINT:
+        status = store.key_status('openai', OPENAI_ENDPOINT, path)
+    use_env = env and status != 'saved' and cfg['endpoint'] == endpoint_url(default['endpoint'] or OPENAI_ENDPOINT)
+    enabled = data.get('enabled', True) if saved else True
+    enabled = enabled and (bool(saved) and status == 'saved' or use_env)
+    return dict(provider='openai', deployment_mode='demo_cloud', enabled=enabled, env_key=env,
+                profiles={'openai': dict(cfg, key_status=status, env_key=use_env)})
+
+
+def demo_openai(db_path):
+    with store.lock:
+        data = demo_settings(db_path)
+        if not data['enabled']:
+            return disabled('demo_cloud', '未启用演示密钥，使用本地规则')
+        cfg = data['profiles']['openai']
+        return dict(demo_profile(cfg), deployment_mode='demo_cloud', db_path=db_path, env_key=cfg['env_key'])
+
+
+def demo_readonly(cfg):
+    # 访客只看运行状态，不返回宿主配置、端点或密钥来源。
+    require(cfg.get('deployment_mode')=='demo_cloud','仅限演示服务',403)
+    return dict(fixed=True, deployment_mode='demo_cloud', provider=cfg['provider'],
+                model=cfg['model'], enabled=cfg['provider']=='openai')
+
+
+def demo_candidate(data, path):
+    require(data.get('provider', 'openai') == 'openai', '演示服务仅使用 OpenAI 兼容接口')
+    cfg = demo_profile(data)
+    current = demo_settings(path)['profiles']['openai']
+    key = data.get('key', '')
+    if key:
+        key = store.normalize_key(key)
+    else:
+        require(cfg['endpoint'] == current['endpoint'], '更换服务地址后，请重新填写 API Key')
+        require(current['key_status'] == 'saved' or current['env_key'], '请填写 OpenAI API Key')
+    return dict(cfg, db_path=path, deployment_mode='demo_cloud', env_key=not key and current['env_key'],
+                _test_key=key)
+
+
+def test_connection(cfg):
+    require(cfg.get('deployment_mode') == 'demo_cloud', '仅演示模式支持测试连接', 403)
+    spec = dict(model=cfg['model'], messages=[dict(role='user', content='ping')], max_tokens=16, stream=False)
+    start = time.monotonic()
+    with connection(cfg, spec, 12) as response:
+        require(isinstance(json.loads(response.read(65536))['choices'][0]['message'], dict),
+                '服务未返回兼容的对话结果', 502)
+    return dict(ok=True, model=cfg['model'], elapsed_ms=round((time.monotonic()-start)*1000))
+
+
+def demo_key(cfg):
+    require(cfg.get('deployment_mode') == 'demo_cloud' and cfg.get('provider') == 'openai',
+            '仅限演示服务', 403)
+    path = cfg.get('db_path')
+    require(path and Path(path).is_file() and not Path(path).is_symlink() and Path(path).stat().st_nlink == 1,
+            '演示工作库不可用', 403)
+    with closing(connect(path)) as db:
+        require(scalar(db, "SELECT value FROM meta WHERE key='demo_cloud'") == '1', '未标记的演示库', 403)
+    if cfg.get('_test_key'):
+        return store.normalize_key(cfg['_test_key'])
+    expected = demo_openai(path)
+    require(expected.get('endpoint') == cfg['endpoint'] and expected.get('env_key') == cfg.get('env_key'),
+            '演示配置已变更', 409)
+    if cfg.get('env_key'):
+        return store.normalize_key(os.getenv('OPENAI_API_KEY'))
+    key = store.stored_key('demo_openai', cfg['endpoint'], path)
+    if not key and cfg['endpoint'] == OPENAI_ENDPOINT:
+        key = store.stored_key('openai', OPENAI_ENDPOINT, path)
+    return store.normalize_key(key)
+
+
 def demo_configuration(path=None, *, db_path=None, deployment_mode=None):
     mode = deployment_mode or ('private' if db_path is not None else 'cloud')
+    if mode == 'demo_cloud':
+        return demo_openai(db_path)
     with store.lock:
         data = demo_data(path, db_path=db_path)
         if not data.get('enabled', True):
@@ -134,6 +225,8 @@ def demo_configuration(path=None, *, db_path=None, deployment_mode=None):
 def settings(db_path=None, deployment_mode=None):
     mode = deployment_mode or ('private' if db_path is not None else 'cloud')
     with store.lock:
+        if mode == 'demo_cloud':
+            return demo_settings(db_path)
         data = demo_data(db_path=db_path)
         profiles = {}
         local_file = store.config_file(db_path).with_name('local-model.json') if db_path is not None else MODEL_FILE
@@ -160,6 +253,19 @@ def save_settings(data, db_path=None, deployment_mode=None):
     require(mode == 'cloud' or not data.get('cloud_counts'), '私有模式不使用云端取材')
     require(type(data.get('enabled', True)) is bool, '请检查模型开关')
     with store.lock:
+        if mode == 'demo_cloud' and not data.get('enabled', True):
+            current = demo_settings(db_path)['profiles']['openai']
+            saved = dict(provider='openai', enabled=False, profiles={'openai': demo_profile(current)})
+            store.save({store.config_file(db_path): (j(saved) + '\n').encode()})
+            return disabled(mode)
+        if mode == 'demo_cloud':
+            candidate = demo_candidate(data, db_path)
+            cfg = demo_profile(candidate)
+            changes = store.key_change('demo_openai', cfg['endpoint'], candidate['_test_key'], False, db_path)
+            saved = dict(provider='openai', enabled=True, profiles={'openai': cfg})
+            changes[store.config_file(db_path)] = (j(saved) + '\n').encode()
+            store.save(changes)
+            return demo_openai(db_path)
         settings = demo_data(db_path=db_path)
         file = store.config_file(db_path)
         if not data.get('enabled', True):
@@ -200,6 +306,8 @@ def payload(cfg, messages):
         options = generation_params(cfg)
         if cfg.get('_format') and cfg.get('provider') == 'local' and cfg.get('deployment_mode') == 'private':
             spec['response_format'] = cfg['_format']
+    if cfg.get('deployment_mode') == 'demo_cloud':
+        options = {}
     spec.update({k: v for k, v in options.items() if v is not None})
     return spec
 
@@ -216,11 +324,11 @@ def connection(cfg, spec, timeout):
     check_target(provider, cfg.get('endpoint'), mode, 503)
     remote = provider == 'openai'
     name = 'OpenAI' if remote else '自定义模型' if provider == 'custom' else '内网模型'
-    if remote:
+    if remote and mode != 'demo_cloud':
         require(cfg.get('endpoint') == OPENAI_ENDPOINT, 'OpenAI 请求地址与官方端点不符', 503)
     if provider:
         with store.lock:
-            key = store.stored_key(provider, cfg['endpoint'], cfg.get('db_path'))
+            key = demo_key(cfg) if mode == 'demo_cloud' else store.stored_key(provider, cfg['endpoint'], cfg.get('db_path'))
         require(key or not remote, '尚未设置 OpenAI 密钥', 503)
         if key:
             headers['Authorization'] = 'Bearer ' + key

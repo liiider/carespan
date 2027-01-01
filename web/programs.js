@@ -30,6 +30,8 @@ import {
 } from './ui.js'
 
 let plan = null
+// 只保留刚查过的这个方案的名册条件。换方案或重新加载页面即清空。
+let roster
 const back = (p) => 'program/' + p.ref
 const row = (...xs) => '<tr>' + xs.map((x) => `<td>${x}</td>`).join('') + '</tr>'
 function stageList(stages) {
@@ -91,8 +93,8 @@ function filterPeople() {
               `<a href="#case/${p.id}/programs/${p.program}">${esc(p.name)}</a>`,
               esc(p.member_code) + (p.mrn ? '<br>' + esc(p.mrn) : ''),
               badge(p.state, p.state === '在管' ? 'good' : ''),
-              (p.ver !== plan.current ? badge('v' + p.ver) + ' ' : '') + esc(p.stage_title || '未记录'),
-              esc(p.started.slice(0, 16)),
+              badge('v' + p.ver) + ' ' + esc(p.stage_title || '未记录'),
+              esc(p.started.slice(0, 16)) + ' · #' + p.id,
               `<a aria-label="查看 ${esc(p.name)}" href="#case/${p.id}/programs/${p.program}">查看 ›</a>`,
             ),
           )
@@ -104,6 +106,7 @@ export async function planView(ref, sub, other, current, frame) {
   const p = await get('program', { ref })
   if (!current()) return
   plan = p
+  if (roster?.ref !== p.ref) roster = { ref: p.ref }
   frame('programs', sub === 'full' ? full(p) : planPage(p))
   if (sub === 'full' && other && /^\d+-\d+$/.test(other)) {
     const hit = $('.stage[data-stage="' + other + '"]')
@@ -112,8 +115,16 @@ export async function planView(ref, sub, other, current, frame) {
       hit.scrollIntoView({ block: 'center' })
     } else toast('未查到该版本的阶段原文')
   } else if (sub !== 'full') {
+    for (const id of ['en-filter', 'status-filter', 'stage-filter']) {
+      const field = $('#' + id)
+      if (roster[id] && (!field.options || Array.from(field.options).some(o => o.value === roster[id])))
+        field.value = roster[id]
+      field.oninput = () => {
+        roster[id] = field.value
+        filterPeople()
+      }
+    }
     filterPeople()
-    for (const x of ['#en-filter', '#status-filter', '#stage-filter']) $(x).oninput = filterPeople
   }
 }
 actions['open-full'] = () => go(back(plan) + '/full')

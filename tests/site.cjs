@@ -53,6 +53,19 @@ run(async ({ d, p }) => {
   await click(p, '提交给张医生')
   await show(p, '资料已提交，您可以关闭页面了')
   await api(d, 'doctor/todo-act', { id: 2, kind: 'public_reply', content: '第二份已记录。', visible_to_patient: true })
+  await d.reload()
+  await d.locator('.todo-row[data-id="2"]').click()
+  const links = d.locator('.assist-facts a[href$="/receipt/1"]')
+  await links.first().waitFor()
+  for (const link of await links.all()) {
+    const [tab] = await Promise.all([d.context().waitForEvent('page'), link.click()])
+    tab.setDefaultTimeout(7000)
+    await tab.locator('#todo-detail[data-id="1"] .todo-evidence').filter({hasText:'已保管'}).waitFor()
+    assert.match(await tab.locator('.action-log').innerText(), /请保留首次清单/)
+    assert.doesNotMatch(await tab.locator('.action-log').innerText(), /第二份已记录/)
+    await tab.close()
+  }
+  await d.keyboard.press('Escape')
   await p.goto(consult)
   const ask = async q => {
     await p.locator('#ask textarea').fill(q)

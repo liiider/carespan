@@ -1,5 +1,5 @@
 import {
-  $, app, actions, state, esc, icon, mark, button, empty, go, searchBox,
+  $, app, actions, state, esc, icon, mark, button, empty, route, go, searchBox,
 } from './ui.js'
 import { workbench } from './workbench.js'
 import { openSettings } from './settings.js'
@@ -7,12 +7,22 @@ import { planView, editProgram } from './programs.js'
 import { peopleView, caseView } from './case.js'
 import { knowledgeView } from './library.js'
 import { assistantView, openDrawer, disconnect } from './chat.js'
+import { today, demoBar } from './today.js'
+const hubTabs = [
+  ['programs','随访方案'], ['personal','个人经验'], ['literature','文献资料'], ['scale','量表'], ['article','患教'],
+]
+function hubNav(selected) {
+  const kind = route()[1]
+  const active = selected === 'programs' ? selected :
+    ['personal','scale','article'].includes(kind) ? kind : 'literature'
+  return `<nav class="ws-tabs" aria-label="方案与知识">${hubTabs.map(([id,label]) =>
+    `<a href="#${id === 'programs' ? id : 'knowledge/'+id}" ${active === id ? 'class="on" aria-current="page"' : ''}>${label}</a>`
+  ).join('')}</nav>`
+}
 const channels = [
-  ['workbench', 'grid', '工作台'],
-  ['people', 'people', '患者管理'],
-  ['programs', 'tasks', '随访方案'],
-  ['knowledge', 'book', '我的知识库'],
-  ['assistant', 'assistant', '医生助手'],
+  ['today', 'assistant', '助手'],
+  ['people', 'people', '患者'],
+  ['hub', 'book', '方案与知识'],
 ]
 let filter = 'all'
 let lastSearch = ''
@@ -32,18 +42,19 @@ export function histories() {
  <div class="history-list">${items.map((t) => button('open-session', `${icon(t.eid ? 'user' : 'chat', 15)}<span>${esc(t.title)}</span>`, 'history-link', `data-id="${t.id}" data-eid="${t.eid || ''}" title="${esc(t.title)}"`)).join('') || '<p>暂无会话</p>'}</div>`
 }
 export function frame(selected, content, classes = '') {
-  if (!channels.some(([id]) => id === selected)) selected = 'workbench'
+  const hub = ['programs', 'knowledge'].includes(selected)
+  const active = hub ? 'hub' : selected === 'workbench' ? 'today' : selected
   const nav = channels
     .map(
       ([id, i, title]) =>
-        `<a href="#${id}" class="channel-btn ${selected === id ? 'active' : ''}" ${selected === id ? 'aria-current="page"' : ''}>${icon(i, 19)}${title}</a>`,
+        `<a href="#${id}" class="channel-btn ${active === id ? 'active' : ''}" ${active === id ? 'aria-current="page"' : ''}>${icon(i, 19)}${title}</a>`,
     )
     .join('')
   app.innerHTML = `<main class="layout">
  <aside class="sidebar" id="sidebar">
  <div class="sidebar-brand brand">${mark}随桥 <span>${state.home.legacy_qa ? '本机回归' : '医生端'}</span></div>
  <nav class="sidebar-nav" aria-label="功能频道">${nav}</nav>
- <section class="sidebar-conv">${histories()}</section>
+ ${state.home.demo_cloud === true ? demoBar() : ""}
  <footer class="sidebar-footer">
  <button type="button" class="doctor-settings" data-act="settings" aria-haspopup="dialog">
  <span class="doctor-avatar">${icon('user', 19)}</span><span class="flex"><b data-doctor-name>${esc(state.home.doctor.doctor_name)}</b><small>系统设置</small></span>${icon('next', 16)}
@@ -52,8 +63,11 @@ export function frame(selected, content, classes = '') {
  </aside>
  ${button('menu', '', 'sidebar-shade', 'aria-label="收起菜单"')}
  <section class="work">
- <header class="compact-top">${button('menu', icon('menu', 21), 'plain', 'aria-label="打开菜单"')}<div class="brand">${mark}随桥</div><span class="muted">${state.home.legacy_qa ? '本机回归' : '医生端'}</span></header>
- <div id="pane" class="${classes}">${content}</div>
+ <header class="compact-top">${button('menu', icon('menu', 21), 'plain', 'aria-label="打开菜单"')}<div class="brand">${mark}随桥</div>${state.home.demo_cloud === true ? demoBar(true) : state.home.legacy_qa ? "本机回归" : ""}</header>
+ ${hub ? hubNav(selected) : ''}
+ <div id="pane" class="${classes}">
+ ${selected === 'assistant' ? '<details class="ws-threads"><summary>历史会话</summary><section class="sidebar-conv">' + histories() + '</section></details>' : ''}
+ ${content}</div>
  </section></main>`
 }
 export function renderThreads() {
@@ -69,6 +83,7 @@ actions['thread-filter'] = (b) => {
 actions['new-general'] = () => go('assistant')
 actions['open-session'] = async (b) => {
   const { eid, id } = b.dataset
+  b.closest('details')?.removeAttribute('open')
   if (eid) {
     $('.layout').classList.remove('expanded')
     await openDrawer(Number(eid), Number(id))
@@ -118,6 +133,8 @@ export async function desktop([path, a, b, c], current) {
   if (path === 'case') return caseView(a, b, c, current, frame)
   if (path === 'knowledge') return knowledgeView(a, b, c, current, frame)
   if (path === 'assistant') return assistantView(a, current, frame)
-  if (path === 'programs') return programList()
-  return workbench(current, frame)
+  if (path === 'delegations') return today(current, frame, a)
+  if (path === 'hub' || path === 'programs') return programList()
+  if (path === 'workbench') return workbench(current, frame)
+  return today(current, frame)
 }

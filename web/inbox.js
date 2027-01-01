@@ -1,10 +1,10 @@
 import {
   $, actions, area, badge, button, empty, esc, field, forms, get, icon, modal, options, post, state, submit,
-  toast, url, values,
+  route, toast, url, values, watchCare,
 } from './ui.js'
 import { forwarding } from './followup.js'
-import { kinds } from './records.js'
-import { assistPanel, bindAssist, todoFacts } from './assist.js'
+import { kinds, preview } from './records.js'
+import { assistPanel, bindAssist, refreshAssistContext, todoFacts } from './assist.js'
 import { candidates } from './extraction.js'
 import { bindHistory, historyControls, historyFilter } from './history.js'
 import { noteFields } from './course.js'
@@ -18,35 +18,69 @@ const openTodo = (id, text) => button('open-todo', text, 'plain', `data-id="${id
 const locked = `<span class="badge">${icon('lock', 13)} 仅医生</span>`
 const visibility = x => x.visible_to_patient ? badge('已公开', 'good') : badge('未公开')
 
+function eventList(events) {
+  const kinds = [...new Set(events.map(x => x.kind))]
+  return `${events.length > 8 ? historyControls('日期、原话、文件名或档案号', '在病程中查找',
+      historyFilter('kind', '按病程类型筛选', kinds, '全部类型')) : ''}
+    <ol class="history-rows"></ol>
+    <p class="muted history-none" id="no-events" hidden>暂无匹配的病程记录</p>`
+}
+
 export function timeline(person) {
   if (!person.timeline.length) return ''
-  const kinds = [...new Set(person.timeline.map(x => x.kind))]
   return `<section class="course card space"><div class="between"><h2>长期病程</h2>
     <select id="course-project" aria-label="按入组筛选">${options([['', '全部入组'], ...person.enrollments.map(x =>
       [x.id, x.title + ' · ' + x.started.slice(0, 10) + ' #' + x.id])])}</select></div>
-    ${person.timeline.length > 8 ? historyControls('日期、原话、文件名或档案号', '在病程中查找',
-      historyFilter('kind', '按病程类型筛选', kinds, '全部类型')) : ''}
-    <ol class="history-rows"></ol>
-    <p class="muted history-none" id="no-events" hidden>暂无匹配的病程记录</p></section>`
+    ${eventList(person.timeline)}</section>`
 }
 
 export function bindTimeline(person) {
   const root = $('.profile .course')
-  if (!root) return
+  if (root) bindEvents(root, person.timeline)
+}
+
+export function bindJourney(eid) {
+  const panel = $('.case-journey')
+  const root = $('.journey-events', panel)
+  let reading = false
+  const load = async () => {
+    if (!panel.open || reading) return
+    reading = true
+    const loading = document.createTextNode('正在读取本次入组记录…')
+    root.replaceChildren(loading)
+    try {
+      const events = await get('case-timeline', { eid })
+      if (!loading.isConnected || !panel.open) return
+      root.innerHTML = eventList(events)
+      bindEvents(root, events)
+    } catch {
+      loading.textContent = '未能读取旅程，请收起后重新打开。'
+    } finally { reading = false }
+  }
+  panel.ontoggle = load
+  load()
+}
+
+function bindEvents(root, events) {
+  const files = new Map(events.filter(x => x.file).map(x => [x.document, x.file]))
+  const basis = x => files.has(x.source_document) ? preview(files.get(x.source_document), '查看依据原件') :
+    button('source-doc', '查看依据', 'plain', `data-eid="${x.eid}" data-id="${x.source_document}"`)
   const row = x => `<li data-eid="${x.eid}">
-      <small>${esc(x.occurred || '发生时间待补充')} · ${esc(x.program)} · #${x.eid}</small>
+      <small>${x.kind === '报告' ? '报告日期　' : ''}${esc(x.occurred || (x.kind === '报告' ? '待补充' : '发生时间待补充'))} · ${esc(x.program)} · #${x.eid}</small>
       <div class="row"><b>${esc(x.kind)}</b>${badge(x.category, x.category === '医生确认' ? 'good' : x.category === 'AI 提取待核对' ? 'warn' : '')}
       ${x.kind === '患者回复' ? visibility(x) : x.kind === '内部备注' ? locked : x.status && x.status !== x.category ? badge(x.status) : ''}
+      ${x.receipt_state ? badge('回执 · ' + x.receipt_state) : ''}
       ${x.superseded ? badge('已修正') : ''}
       ${x.todo ? openTodo(x.todo, '查看详情') : ''}
-      ${x.file ? `<a href="${docLink(x.file)}">下载原件</a>` : ''}</div>
+      ${x.task ? button('case-task', '当时任务', 'plain', `data-eid="${x.eid}" data-id="${x.task}"`) : ''}
+      ${x.file ? `${preview(x.file)} <a href="${docLink(x.file)}">下载原件</a>` : ''}</div>
       <p>${esc(x.content)}</p>
       <small>${esc([x.author, x.version && 'v' + x.version, x.basis, x.document && '档案 ' + x.document,
         x.registered && x.registered !== x.occurred && x.registered + ' 登记'].filter(Boolean).join(' · '))}</small>
       ${x.document ? button('source-doc', '查看档案', 'plain', `data-eid="${x.eid}" data-id="${x.document}"`) : ''}
-      ${x.source_document ? button('source-doc', '查看依据', 'plain', `data-eid="${x.eid}" data-id="${x.source_document}"`) : ''}</li>`
-  bindHistory(root, person.timeline, row,
-    x => [x.content, x.kind, x.category, x.author, x.occurred, x.registered, x.program, x.status, x.basis,
+      ${x.source_document ? basis(x) : ''}</li>`
+  bindHistory(root, events, row,
+    x => [x.content, x.kind, x.category, x.author, x.occurred, x.registered, x.program, x.status, x.receipt_state, x.basis,
       x.document && '档案 ' + x.document, x.todo && '回执 ' + x.todo],
     (x, { kind }) => !kind || kind === x.kind, $('#course-project', root))
 }
@@ -94,14 +128,14 @@ function source(item) {
   return `<div class="todo-evidence">${summary}
     ${item.files.map(f => `<div class="between todo-file"><div><div class="row">${icon('file', 18)}${esc(f.name)}</div>
       <small class="muted">报告日期　${esc(item.course.reports.find(x => x.file === f.id)?.occurred || '待补充')}</small></div>
-      <div class="row"><a target="_blank" rel="noopener" href="${url('attachment', { id: f.id, preview: 1 })}">预览</a>
+      <div class="row">${preview(f.id, '预览')}
       <a href="${docLink(f.id)}">下载原件</a></div></div>`).join('')}</div>`
 }
 
 function history(item) {
   return `<details class="mt8"><summary>同项目近期记录</summary>
     ${item.recent.map(x => `<p class="mt8">${x.created.slice(0, 16)} · ${esc(x.kind)}　${esc(x.headline)}
-    ${x.file ? `<a href="${docLink(x.file)}">下载原件</a>` : ''}</p>`).join('') || empty('暂无记录')}</details>${actionLog(item)}`
+    ${x.file ? `${preview(x.file)}　<a href="${docLink(x.file)}">下载原件</a>` : ''}</p>`).join('') || empty('暂无记录')}</details>${actionLog(item)}`
 }
 
 function actionLog(item) {
@@ -129,18 +163,22 @@ function preserve(detail, saved) {
   return writing
 }
 
+const lastAction = item => item.actions.find(x => x.kind !== 'read')?.id || 0
+
+function todoHeading(item) {
+  return `<div class="todo-heading"><div class="row"><h2>${esc(item.name)}</h2><span class="muted">${esc(item.code)}</span>${tag(item)}${item.reminder ? badge(item.reminder, 'warn') : ''}</div>
+      <p class="muted">${esc(item.program)} · 入组 #${item.eid} · ${item.created.slice(0, 16)}
+        ${route()[0] === 'case' ? '' : `　<a target="_blank" rel="noopener" href="#case/${item.eid}${route()[0] === 'people' ? '' : '/workbench'}">查看个案 ↗</a>`}</p>
+      ${item.read_at ? badge('已阅', 'good') : button('mark-read', '标记已阅', 'plain')}</div>`
+}
+
 function show(item, saved, resume, writing = new Map()) {
   const done = item.state === '已办结'
   const active = item.enrollment_state === '在管'
-  const latest = item.actions.find(x => ['contact_log', 'public_reply'].includes(x.kind))
-  const contacted = latest?.kind === 'contact_log'
   const tabs = ['public_reply', ...(active ? ['course_note'] : []), 'internal_note', ...(active ? ['schedule_next'] : []), ...(!done ? ['complete'] : [])]
-  const lastAction = item.actions.find(x => x.kind !== 'read')?.id || 0
-  modal('待办详情', `<div id="todo-detail" data-id="${item.id}" data-eid="${item.eid}" data-action="${lastAction}">
-    <div class="todo-heading"><div class="row"><h2>${esc(item.name)}</h2><span class="muted">${esc(item.code)}</span>${tag(item)}${item.reminder ? badge(item.reminder, 'warn') : ''}</div>
-      <p class="muted">${esc(item.program)} · #${item.eid} · ${item.created.slice(0, 16)}</p>
-      ${item.read_at ? badge('已阅', 'good') : button('mark-read', '标记已阅', 'plain')}</div>
-    <div class="todo-columns"><div class="todo-left"><div>${source(item)}${candidates(item)}${todoFacts(item.course)}</div>
+  modal('待办详情', `<div id="todo-detail" data-id="${item.id}" data-eid="${item.eid}" data-action="${lastAction(item)}">
+    ${todoHeading(item)}
+    <div class="todo-columns"><div class="todo-left"><div>${source(item)}${candidates(item)}${todoFacts(item)}</div>
     <div class="todo-history">${history(item)}</div></div>
     <div class="todo-right">${assistPanel(item.course, { id: item.eid, name: item.name, state: item.enrollment_state }, item.id)}
     <div class="manual-actions"><div class="todo-actions" role="group" aria-label="处理待办">${tabs.map(k => button('todo-step',
@@ -152,6 +190,41 @@ function show(item, saved, resume, writing = new Map()) {
   $('#popup-title').append(title)
   const detail = $('#todo-detail')
   pending.set(detail, writing)
+  watchCare(detail, item, () => get('todo', { id: item.id }), next => {
+    if (next.eid !== item.eid || next.id !== item.id) throw new Error('回执与本次入组不符')
+    const changed = lastAction(next) !== lastAction(item) || next.enrollment_state !== item.enrollment_state
+    const editing = $('[data-edited], #contact-form, .draft-review', detail)
+    if (changed && !editing && ![...writing.values()].some(f => f.dataset.edited)) return show(next)
+    // 只更新事实与处理记录。其他窗口也办理了这张回执时，不替正在填写的表单推进 expected_action。
+    $('.todo-heading', detail).outerHTML = todoHeading(next)
+    $('.assist-facts', detail).outerHTML = todoFacts(next)
+    if (JSON.stringify(next.recent) !== JSON.stringify(item.recent) ||
+        JSON.stringify(next.actions) !== JSON.stringify(item.actions)) {
+      const log = $('.todo-history', detail)
+      const opened = $('details', log).open
+      const contact = $('#contact-form', log)
+      log.innerHTML = history(next)
+      $('details', log).open = opened
+      if (contact) {
+        const entry = $('[data-reply="' + contact.elements.reply.value + '"]', log)?.closest('.log-entry') || log
+        entry.append(contact)
+      }
+    }
+    if (changed) {
+      toast('这条回执已有新的处理记录，已保留当前输入，请先核对')
+      if (next.state === '已办结') {
+        $('.todo-actions [data-kind=complete]', detail)?.remove()
+        if ($('#todo-form', detail)?.dataset.kind === 'complete') $('#todo-form [type=submit]', detail).disabled = true
+      }
+    }
+    if (JSON.stringify(next.course) !== JSON.stringify(item.course)) {
+      refreshAssistContext($('.todo-assist', detail), { reason: '随访记录' })
+    }
+    item = next
+  })
+  detail.addEventListener('input', e => {
+    if (e.target.form) e.target.form.dataset.edited = '1'
+  })
   bindAssist($('.todo-assist'), async id => {
     const fresh = await get('todo', { id: item.id })
     if (!detail.isConnected) return
@@ -160,6 +233,7 @@ function show(item, saved, resume, writing = new Map()) {
     show(fresh, 'draft', id, fields)
   }, resume)
   function step(kind) {
+    const contacted = item.actions.find(x => ['contact_log', 'public_reply'].includes(x.kind))?.kind === 'contact_log'
     const previous = $('#todo-form')
     if (previous) writing.set(previous.dataset.kind, previous)
     for (const el of document.querySelectorAll('.todo-actions button'))
@@ -252,10 +326,13 @@ actions['register-contact'] = b => {
   $('#contact-form').scrollIntoView({ block: 'nearest' })
 }
 
-actions['open-todo'] = async b => {
-  const item = await get('todo', { id: b.dataset.id })
-  if (b.isConnected) show(item)
+export async function showTodo(root, id, eid) {
+  const item = await get('todo', { id })
+  if (!root.isConnected) return
+  if (eid && item.eid !== eid) throw new Error('回执与本次入组不符')
+  show(item)
 }
+actions['open-todo'] = b => showTodo(b, b.dataset.id)
 actions['copy-answer'] = async b => {
   await navigator.clipboard.writeText(b.closest('.log-entry').querySelector('p').textContent)
   b.textContent = '已复制'
@@ -276,13 +353,7 @@ async function save(data) {
   show(item, data.kind, null, fields)
   if (data.kind === 'course_note') toast('随访记录已保存，可从本次病程回查')
 }
-actions['mark-read'] = async b => {
-  const item = await post('todo-act', { id: $('#todo-detail').dataset.id, kind: 'read' })
-  if (!b.isConnected) return
-  b.outerHTML = badge('已阅', 'good')
-  $('.workbench')?.dispatchEvent(new CustomEvent('todo-read', { detail: item }))
-  $('.action-log').outerHTML = actionLog(item)
-}
+actions['mark-read'] = () => post('todo-act', { id: $('#todo-detail').dataset.id, kind: 'read' })
 forms['contact-form'] = forms['todo-form'] = async f => {
   const data = values(f)
   const kind = data.method ? 'contact_log' : f.dataset.kind

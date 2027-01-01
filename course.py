@@ -117,6 +117,13 @@ def save_readings(c, task, doc, readings, created):
                   (task['eid'], doc, j(fields[r['key']]), r['value'], r['missing'], r['observed'], created))
 
 
+def reading_metric(raw):
+    # 早期演示库的肌酐基线只有键名，按原演示单位回读，不改动历史记录。
+    if raw == 'creatinine':
+        return dict(key=raw, label='肌酐', unit='μmol/L', type='number', options=[])
+    return json.loads(raw)
+
+
 def review(s, d):
     s.medical()
     eid = s.enrollment(d.get('eid'))['id']
@@ -126,7 +133,7 @@ def review(s, d):
                     WHERE r.id=? AND r.eid=?""", integer(d.get('id')), eid), '监测记录')
         require(not scalar(c, 'SELECT 1 FROM reading WHERE previous=?', old['id']), '这条记录已有新版，请刷新核对', 409)
         reason = text(d.get('basis'), '核对依据', 500)
-        metric = json.loads(old['metric'])
+        metric = reading_metric(old['metric'])
         missing = text(d.get('missing', ''), '未测原因', 200, True)
         if missing:
             require(d.get('value') in ('', None), '未测时不能同时填写数值')
@@ -170,7 +177,7 @@ def series(c, eid, *, all_versions=False):
                     WHERE r.eid=? AND (? OR n.id IS NULL)
                     ORDER BY r.observed DESC,r.id DESC""", eid, all_versions)
     for r in readings:
-        r.update(json.loads(r.pop('metric')))
+        r.update(reading_metric(r.pop('metric')))
     for r in note_values(c, eid, all_versions=all_versions, timed_only=True):
         readings.append(dict(r, id='note-' + str(r['id']), observed=r['measured_at'],
                              type='number', missing='', origin='note'))

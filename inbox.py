@@ -271,14 +271,49 @@ def timestamp(value):
         require(False, '请检查时间')
 
 
-def timeline(s, mid):
+def answer_text(task):
+    """只用当时的作答。监测数值在监测记录中按订正链展示。"""
+    if task['kind'] not in ('survey', 'scale'):
+        return ''
+    return '、'.join(x['label'] + ' · ' + x['answer'] for x in json.loads(task['response'] or '[]'))
+
+
+def recent_submissions(c, eid):
+    """首页按提交取最近两次。历史任务不一定有回执，同一次提交的档案不重复计入。"""
+    records = rows(c, """SELECT k.id AS task,k.kind,k.title,k.submitted AS at,k.response,
+                           b.id AS todo,CASE WHEN k.kind IN ('article','instruction','report')
+                               THEN b.summary END AS excerpt
+                    FROM task k JOIN enrollment e ON e.id=k.eid
+                    LEFT JOIN todo b ON b.eid=e.id AND b.member=e.member AND b.task=k.id AND b.kind='submission'
+                    WHERE k.eid=? AND k.submitted IS NOT NULL
+                    UNION ALL
+                    SELECT NULL,'handoff',b.title,h.created,NULL,b.id,h.question
+                    FROM handoff h JOIN enrollment e ON e.id=h.eid AND e.member=h.member
+                    JOIN todo b ON b.eid=h.eid AND b.member=h.member AND b.handoff=h.id AND b.kind='handoff'
+                    WHERE h.eid=?
+                    ORDER BY at DESC,todo DESC,task DESC LIMIT 2""", eid, eid)
+    for record in records:
+        record['summary'] = record.pop('excerpt') or answer_text(record)
+        del record['response']
+    return records
+
+
+def case_timeline(s, d):
+    """个案中的旅程按需读取，只查本次入组，包括已结案的历史。"""
+    s.medical()
+    e = s.enrollment(d.get('eid'), False)
+    return timeline(s, e['member'], only=e['id'])
+
+
+def timeline(s, mid, *, only=None):
     """只在医生主动打开患者详情时跨入组。按发生时间排列，缺失时明确回退到登记时间。"""
     s.medical()
     s.member(mid)
     c = s.db
     events = []
-    for e in rows(c, """SELECT e.id AS eid,e.started,e.ended,e.state,v.title AS program FROM enrollment e
-                  JOIN version v ON v.ref=e.program AND v.ver=e.ver WHERE e.member=?""", mid):
+    for e in rows(c, """SELECT e.id AS eid,e.started,e.ended,e.state,e.ver,v.title AS program FROM enrollment e
+                  JOIN version v ON v.ref=e.program AND v.ver=e.ver
+                  WHERE e.member=? AND (? IS NULL OR e.id=?)""", mid, only, only):
         eid = e['eid']
 
         def add(kind, content, registered, category, *, occurred=None, **fields):
@@ -286,20 +321,20 @@ def timeline(s, mid):
                                content=content, category=category, registered=registered, occurred=occurred,
                                at=occurred or registered, **fields))
 
-        for t in rows(c, """SELECT t.*,b.id AS todo,b.state FROM task t
-            LEFT JOIN todo b ON b.task=t.id AND b.eid=t.eid WHERE t.eid=? ORDER BY t.id""", eid):
+        add('入组', f"{e['program']} · 方案 v{e['ver']}", e['started'], '流程事件', occurred=e['started'])
+        for t in rows(c, f"""SELECT k.*,t.id AS todo,{workload.STATE} AS receipt_state FROM task k
+            LEFT JOIN todo t ON t.task=k.id AND t.eid=k.eid AND t.member=? AND t.kind='submission'
+            {workload.LAST_CONTACT} WHERE k.eid=? ORDER BY k.id""", mid, eid):
             if t['created']:
                 add('发起随访', t['title'], t['created'], '流程事件', occurred=t['created'], task=t['id'], todo=t['todo'])
             if t['submitted']:
-                answers = json.loads(t['response'] or '[]')
-                label = t['title']
-                if t['kind'] in ('survey', 'scale'):
-                    label += '　' + '、'.join(x['label'] + ' · ' + x['answer'] for x in answers)
+                answer = answer_text(t)
+                label = t['title'] + ('　' + answer if answer else '')
                 add('随访提交', label, t['submitted'], '患者自述' if t['kind'] in ('survey', 'scale') else '流程事件',
-                    occurred=t['submitted'], status=t['state'], task=t['id'], todo=t['todo'])
+                    occurred=t['submitted'], receipt_state=t['receipt_state'], task=t['id'], todo=t['todo'])
         for h in issues_for_timeline(c, eid, mid):
             add('患者转交', h['question'], h['created'], '患者自述', occurred=h['occurred'],
-                todo=h['todo'], status=h['state'], summary=h['summary'])
+                todo=h['todo'], receipt_state=h['receipt_state'], summary=h['summary'])
         for r in extraction.listed(c, eid):
             category = 'AI 提取待核对' if r['method'].startswith('AI') else '原话匹配待核对'
             add('监测候选', r['quote'], r['created'], category,
@@ -316,16 +351,22 @@ def timeline(s, mid):
             content = r['label'] + '　' + ((r['value'] + ' ' + r['unit']) if r['value'] is not None else '未测 · ' + r['missing'])
             add('监测记录', content, r['created'], r['category'], occurred=r['observed'], document=r['document'],
                 version=r['version'], author=r['author'], basis=r['basis'], superseded=r['superseded'], todo=r['todo'])
-        for a in rows(c, """SELECT a.*,b.state FROM todo_action a JOIN todo b
-                      ON b.id=a.todo AND b.eid=a.eid WHERE a.eid=? ORDER BY a.id""", eid):
+        # 回执状态属于那次提交。后续安排只沿保存时的计划编号查状态。
+        plans = {p['id']: p for p in rows(c, """SELECT p.*,u.actor,u.draft FROM followup_plan p
+                 LEFT JOIN assist_use u ON u.plan=p.id AND u.action IS NULL
+                 WHERE p.eid=? AND p.member=?""", eid, mid)}
+        for a in rows(c, """SELECT a.* FROM todo_action a JOIN todo b
+                      ON b.id=a.todo AND b.eid=a.eid WHERE a.eid=? AND b.member=? ORDER BY a.id""", eid, mid):
             meta = json.loads(a['meta'] or '{}')
+            plan = plans.get(meta.get('plan'))
             date = meta.get('due') or meta.get('next_due')
             content = (date + '　' if date else '') + a['content']
             add(ACTION[a['kind']], content, a['created'], '流程事件',
-                occurred=meta.get('contacted_at') or a['created'], status=a['state'],
+                occurred=meta.get('contacted_at') or a['created'], status=plan and plan['state'],
                 author=meta.get('doctor'), todo=a['todo'], visible_to_patient=a['visible_to_patient'])
-        for plan in rows(c, """SELECT p.*,u.actor,u.draft FROM followup_plan p JOIN assist_use u
-                   ON u.plan=p.id AND u.action IS NULL WHERE p.eid=? AND p.member=?""", eid, mid):
+        for plan in plans.values():
+            if not plan['draft']:
+                continue
             add('安排下次随访', plan['due'] + '　' + plan['content'], plan['created'], '流程事件',
                 occurred=plan['created'], author=plan['actor'], draft=plan['draft'], status=plan['state'])
         if e['state'] != '在管':
@@ -334,6 +375,7 @@ def timeline(s, mid):
 
 
 def issues_for_timeline(c, eid, member):
-    return rows(c, """SELECT h.*,b.id AS todo,b.state FROM handoff h
-           JOIN todo b ON b.handoff=h.id AND b.eid=h.eid AND b.member=h.member
+    return rows(c, f"""SELECT h.*,t.id AS todo,{workload.STATE} AS receipt_state FROM handoff h
+           JOIN todo t ON t.handoff=h.id AND t.eid=h.eid AND t.member=h.member AND t.kind='handoff'
+           {workload.LAST_CONTACT}
            WHERE h.eid=? AND h.member=? ORDER BY h.id""", eid, member)

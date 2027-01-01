@@ -30,7 +30,7 @@ import {
 } from './ui.js'
 import {
   address, bindDrop, changes, documentBody, documentForm, dropZone, filePath, fileTag,
-  originalText, overview, watchFile,
+  originalText, management, overview, watchFile,
 } from './bookcase.js'
 import { answers } from './patient-forms.js'
 import { personalView } from './knowledge.js'
@@ -69,15 +69,6 @@ function card(a) {
  <div class="lib-inner"><div class="lib-heading"><h3>${esc(a.title)}</h3>${tag(a)}</div>
  <p>${esc(metadata(a))}${a.draft && a.current ? ' · 草稿未发布' : ''}</p></div><span class="card-arrow">›</span></a>`
 }
-function tabStrip(kind) {
-  return `<nav class="library-tabs">${Object.entries(labels)
-    .map(
-      ([id, l]) =>
-        `<a href="#${base(id)}" class="${kind === id ? 'current' : ''}">${l[0]}<span>${items.filter((x) => x.kind === id).length}</span></a>`,
-    )
-    .join('')}${[['wiki','主题'], ['review','待审核'], ['personal','我的数字医生']].map(([id,name]) =>
-      `<a href="#knowledge/${id}" class="${kind === id ? 'current' : ''}">${name}</a>`).join('')}</nav>`
-}
 function grid(records) {
   const filtered = records.filter((x) => x.kind === selected && (!category || x.category === category))
   $('#library-count').textContent = filtered.length + ' ' + labels[selected][1]
@@ -90,7 +81,7 @@ function results() {
     const count = items.filter(x => x.kind === selected).length
     return `<div class="catalog library-catalog bookcase">${overview(count)}
       <div class="file-toolbar">${searchBox('kb-search', '搜索文件名、标题或正文', query)}</div>
-      ${dropZone(!count)}<div id="library-list"></div></div>`
+      ${dropZone(!count)}<div id="library-list"></div>${management()}</div>`
   }
   const [title, , placeholder, newLabel] = labels[selected]
   const fields = [...new Set(items.filter((x) => x.kind === 'article').map((x) => x.category))]
@@ -179,19 +170,19 @@ a.kind === 'scale'
 export async function knowledgeView(type, ref, page, current, frame) {
   if (type === 'wiki' || type === 'review') {
     items = await get('library')
-    if (current()) return wikiView(type, ref, current, frame, tabStrip(type))
+    if (current()) return wikiView(type, ref, current, frame, '')
     return
   }
   if (type === 'history') {
     items = await get('library')
-    if (current()) return changes(current, frame, tabStrip('literature'))
+    if (current()) return changes(current, frame, '')
     return
   }
   if (type === 'personal') {
     const all = await get('library')
     if (!current()) return
     items = all
-    return personalView(tabStrip(type), ref, page, current, frame)
+    return personalView('', ref, page, current, frame)
   }
   const kind = Object.hasOwn(labels, type) ? type : 'literature'
   if (kind !== selected) {
@@ -210,7 +201,7 @@ export async function knowledgeView(type, ref, page, current, frame) {
   selected = kind
   frame(
     'knowledge',
-    `${tabStrip(kind)}${entry ? detailHeader(base(kind), entry.title, '返回列表') + `<div class="detail-body"><div class="detail-inner">${detail(entry)}</div></div>` : `<div class="scroll-pane">${results()}</div>`}`,
+    `${entry ? detailHeader(base(kind), entry.title, '返回列表') + `<div class="detail-body"><div class="detail-inner">${detail(entry)}</div></div>` : `<div class="scroll-pane">${results()}</div>`}`,
     'knowledge',
   )
   if (entry) {
@@ -218,6 +209,11 @@ export async function knowledgeView(type, ref, page, current, frame) {
     return
   }
   bindDrop()
+  // 返回列表时还在读取上一次的搜索结果，新输入也必须立即生效。
+  $('#kb-search').oninput = later(async (e) => {
+    query = e.target.value
+    await search()
+  })
   await search()
   if (!current()) return
   if (kind === 'literature') {
@@ -234,10 +230,6 @@ export async function knowledgeView(type, ref, page, current, frame) {
     }
     watch()
   }
-  $('#kb-search').oninput = later(async (e) => {
-    query = e.target.value
-    await search()
-  })
   if ($('#article-category'))
     $('#article-category').onchange = later(async (e) => {
       category = e.target.value

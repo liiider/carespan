@@ -1,3 +1,4 @@
+import { workspace } from './workspace.js'
 import {
   $,
   actions,
@@ -11,35 +12,32 @@ import {
   area,
   values,
   options,
-  table,
   empty,
   badge,
   modal,
   foot,
-  route,
   get,
   post,
   toast,
   format,
   state,
+  watchCare,
   searchBox,
   later,
   pills,
 } from './ui.js'
 import { launch, manage } from './followup.js'
-import { timeline, projectTodos, bindTimeline } from './inbox.js'
+import { carryHistory } from './history.js'
+import { timeline, projectTodos, bindTimeline, bindJourney, showTodo } from './inbox.js'
 import { courseBoard, bindMeasurements } from './course.js'
 import { assistPanel, bindAssist, refreshAssistContext } from './assist.js'
-import { stagePicker, bindStage } from './case-stage.js'
+import { stagePicker, stagePlan, journeyContext, decisionText, bindStage } from './case-stage.js'
 import { openDrawer } from './chat.js'
 import { kinds, stopped, groupRecords, recordList, showDocument } from './records.js'
 let data,
   term = '',
   activePerson
-const tr = (cells) => '<tr>' + cells.map((x) => `<td>${x}</td>`).join('') + '</tr>'
 const stageName = (e) => esc(e.stage_title || '未记录')
-const decisionText = (raw) =>
-  esc(raw).replace(/\{\{muted\|([^|{}]+)\|[^{}]+\}\}/g, '<span class="muted">$1</span>')
 let taskFilter = '全部',
   querySeq = 0
 function peopleCards(records) {
@@ -67,7 +65,7 @@ function profile(m) {
        (x) => `<a href="#case/${x.id}" class="card enrollment-card">
  <div class="between"><h3>${esc(x.title)}</h3>${badge(x.state, x.state === '在管' ? 'good' : '')}</div>
  <div class="between mt8"><p class="subtle">v${x.ver} · 当前阶段　${stageName(x)}</p>${icon('next')}</div>
- <div class="muted mt8"><span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(x.started.slice(0, 16))} 入组</div></a>`,
+ <div class="muted mt8"><span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(x.started.slice(0, 16))} 入组 #${x.id}</div></a>`,
      )
      .join('') || empty('暂无入组记录')
  }${timeline(m)}</div>`
@@ -96,7 +94,7 @@ function head(label, n, action = '') {
   return `<div class="between case-section-head"><div class="row"><h2>${label}</h2>${Number.isInteger(n) ? badge(n) : ''}</div>${action}</div>`
 }
 const countBtn = (label, id, n) =>
-  button('case-list', esc(label) + (n ? badge(n) : ''), 'btn', `data-kind="${id}"`)
+  button('case-list', esc(label) + (Number.isInteger(n) ? badge(n) : ''), 'btn', `data-kind="${id}"`)
 
 function recentDocuments() {
   const records = groupRecords(data)
@@ -108,8 +106,11 @@ function stageSaved(next) {
   data = next
   const old = $('.case-stage')
   old.outerHTML = stagePicker(data, measurementSummary().total)
+  $('.stage-plan').outerHTML = stagePlan(data)
+  $('.journey-context').outerHTML = journeyContext(data)
   $('.recent-documents').outerHTML = recentDocuments()
   bindStage(data, stageSaved)
+  bindJourney(data.enrollment.id)
   refreshAssistContext($('.case-assist'))
   $('.case-progress').focus({ preventScroll: true })
 }
@@ -132,12 +133,11 @@ function measurementSummary() {
 
 function detailBody() {
   const e = data.enrollment
-  const journey = data.journey
   const active = e.state === '在管'
   const { recorded, undated, total } = measurementSummary()
   return `<div class="detail-inner patient-detail-body">
  <section class="card dm-patient-hero"><div class="between"><div><div class="row"><h2>${esc(e.title)}</h2>${badge(e.state, active ? 'good' : '')}${badge('v' + e.ver)}</div>
- <p class="muted mt8">${esc([e.name, e.member_code, e.mrn].filter(Boolean).join(' · '))} · <span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(e.started.slice(0, 16))} 入组</p></div>
+ <p class="muted mt8">${esc([e.name, e.member_code, e.mrn].filter(Boolean).join(' · '))} · <span data-doctor-name>${esc(state.home.doctor.doctor_name)}</span> · ${esc(e.started.slice(0, 16))} 入组 #${e.id}</p></div>
  <div class="row">${button('case-ai', icon('assistant', 17) + 'AI 助手')}${active ? launch(e.id) : ''}${active ? button('end-care', '结束入组', 'btn danger') : ''}</div></div>
  ${stagePicker(data, total)}
 </section>
@@ -145,9 +145,7 @@ function detailBody() {
  ${assistPanel(data.course, e)}
  <div class="case-grid">
  ${projectTodos(data.todos)}
- ${data.decisions.length ? `<section class="card span-2">${head('决策与依据', data.decisions.length)}
- ${table(['推荐决策', '推荐原因', '依据'], data.decisions.map((r, i) => tr([decisionText(r.title), decisionText(r.reason), button('decision-basis', esc(r.basis), 'plain', `data-i="${i}"`)])).join(''), 'decision-table')}</section>` : ''}
- ${data.metrics.length || undated.length ? `<section class="card span-2">${head('观测指标', data.metrics.length, active && data.metrics.length ? button('reextract', '重新抽取', 'btn small') : '')}
+ ${data.metrics.length || undated.length ? `<section class="card span-2">${head('观测指标', data.metrics.length)}
  <p class="muted">只列最近一次测量中医生已核实的数值。缺测、时间不明和有冲突的结果请核对原记录。</p>
  ${data.metrics.length ? `<details class="mt8" ${data.metrics.length <= 6 ? 'open' : ''}><summary>查看所有指标</summary><div class="obs-grid">${data.metrics.map(m => {
     const r = recorded.get(m.key)
@@ -157,17 +155,16 @@ function detailBody() {
  ${undated.length ? `<details class="mt8"><summary>未记测量时间 · ${undated.length} 条</summary>
    ${undated.map(x => `<p>${esc(x.label)}　${esc(x.value)} ${esc(x.unit)} · ${esc(x.category || '旧记录待核对')}　
      ${button('source-doc', '档案 ' + x.source, 'plain', `data-id="${x.source}" data-eid="${e.id}"`)}</p>`).join('')}</details>` : ''}</section>` : ''}
- <section class="card">${head('近期任务', data.tasks.length, `<div class="row">${data.assessments.length ? countBtn('测评记录', 'assessments', data.assessments.length) : ''}${countBtn('查看全部', 'tasks')}</div>`)}<div id="recent-tasks"></div></section>
+ <section class="card">${head('近期任务', data.tasks.length, `<div class="row">${countBtn('测评记录', 'assessments', data.assessments.length)}${countBtn('查看全部', 'tasks')}</div>`)}<div id="recent-tasks"></div></section>
  ${recentDocuments()}
- ${journey ? `<details class="card span-2"><summary>患者旅程</summary><p class="muted mt8">${esc(journey.version || '版本未记录')} · 基于方案 v${e.ver} · 关键信息 ${journey.key_info} · 已溯源 ${journey.traced}</p>
- <div class="journey-step"><p class="muted">${esc([journey.source, journey.note].filter(Boolean).join(' · '))}</p></div></details>` : ''}
  <details class="card span-2 case-extra"><summary>更多详情</summary>
- <div class="row mt8">${countBtn('后台作业', 'jobs', data.jobs.length)}</div></details>
+ <div class="row mt8">${countBtn('后台作业', 'jobs', data.jobs.length)}
+ ${active && data.metrics.length ? button('reextract', '重新抽取', 'btn') : ''}</div></details>
  </div></div>`
 }
 
-const terminated = (t) => stopped(t, data.enrollment)
-const overdue = (t) => !t.submitted && !terminated(t) && t.due < data.today
+const terminated = (t) => stopped(t, t.recipient || data.enrollment)
+const overdue = (t) => !t.submitted && !terminated(t) && t.due < state.today
 function taskState(t) {
   if (t.submitted) return badge('已完成', 'good')
   if (terminated(t)) return badge('已终止')
@@ -203,29 +200,41 @@ actions['filter-task'] = (b) => {
   taskFilter = b.dataset.key
   recentTasks()
 }
-actions['case-doc'] = (b) => showDocument(data.documents.find((d) => d.id === +b.dataset.id), data.enrollment.state === '在管')
+actions['case-doc'] = (b) => showDocument(data.documents.find((d) => d.id === +b.dataset.id), data)
+actions['decision-basis'] = b => {
+  const e = data.enrollment
+  const x = data.decisions.find(r => r.id === +b.dataset.id && r.eid === e.id && e.id === +b.dataset.eid)
+  if (!x) throw new Error('请重新打开本次入组核对推荐')
+  modal('历史推荐 · 查看依据', `<div class="decision-detail">
+    <p class="muted">${esc(e.name)} · 入组 #${e.id} · 方案 v${e.ver}${data.journey?.version ? ' · 历史旅程 ' + esc(data.journey.version) : ''}</p>
+    <h3>推荐决策</h3><p>${decisionText(x.title)}</p>
+    <h3>推荐原因</h3><p>${decisionText(x.reason)}</p>
+    <div class="journey-step"><b>未关联依据档案</b><p>原记录只保留了「${esc(x.basis)}」的数量，未保存对应的档案、引文或方案段落。无法核对这条推荐的原始依据。</p></div>
+  </div>`, 'small')
+}
 actions['case-task'] = async (b) => {
   const gen = state.generation
-  const t = await get('task', { id: b.dataset.id })
+  const { id, eid } = b.dataset
+  const read = async () => {
+    const task = await get('task', { id })
+    if (task.eid !== Number(eid) || task.id !== Number(id)) throw new Error('当前入组与任务不符，请重新打开个案')
+    return task
+  }
+  const t = await read()
   if (gen !== state.generation || !b.isConnected) return
-  if (t.eid !== Number(b.dataset.eid)) throw new Error('当前入组与任务不符，请重新打开个案')
-  modal(
-    t.title,
-    `<p>${esc(t.recipient.name)} · ${esc(t.recipient.program)} · 入组 ${t.eid}</p>
+  modal(t.title, '<div id="case-task"></div>')
+  const root = $('#case-task')
+  root.innerHTML = taskDetail(t)
+  watchCare(root, t, read, next => { root.innerHTML = taskDetail(next) })
+}
+function taskDetail(t) {
+  return `<p>${esc(t.recipient.name)} · ${esc(t.recipient.program)} · 入组 ${t.eid}</p>
  <p class="subtle mt8">${esc(t.due)} · ${kinds[t.kind]} · ${taskState(t)}${t.revision ? ' · v' + t.revision : ''}</p>
  ${terminated(t) ? `<p class="muted mt8">${esc(t.terminated)} ${esc(t.termination_reason)}</p>` : ''}
  ${t.payload.questions?.map((q, i) => `<section class="summary-card"><b>${i + 1}. ${esc(q.label)}</b><p>${q.options.map((o) => esc(o.label)).join(' / ')}</p>${t.response ? `<p>回答　${esc(t.response[i].answer)}</p>` : ''}</section>`).join('') || `<p class="prose space">${format(t.payload.body)}</p>`}
  ${t.payload.fields?.map(x => `<p>${esc(x.label)} · ${esc(x.unit)}</p>`).join('') || ''}
  ${t.kind === 'monitor' && t.response ? t.response.map(r => `<p>${esc(r.observed)}　${esc(r.label)}　${esc(r.answer)}</p>`).join('') : ''}
- ${manage(t, !terminated(t) && t.recipient.state === '在管')}`,
-  )
-}
-actions['decision-basis'] = (b) => {
-  const x = data.decisions[+b.dataset.i]
-  modal(
-    '决策与依据',
-    `<p class="prose space">${decisionText(x.title)}</p><p class="prose space">${decisionText(x.reason)}</p><p class="muted space">${esc(x.basis)}</p>`,
-  )
+ ${manage(t, !terminated(t) && t.recipient.state === '在管')}`
 }
 actions['end-care'] = () =>
   modal(
@@ -257,7 +266,7 @@ actions['case-list'] = async (b) => {
   let key = b.dataset.kind
   const id = data.enrollment.id
   const next = await get('overview', { eid: id })
-  if (data.enrollment.id !== id) return
+  if (!b.isConnected || data.enrollment.id !== id) return
   data = next
   if (key === 'documents') modal('档案文档', recordList(groupRecords(data), true) || empty('暂无档案文档'), 'large')
   if (key === 'tasks')
@@ -285,7 +294,8 @@ actions['case-list'] = async (b) => {
       data.assessments
         .map(
           (x) =>
-            `<div class="card space"><b>${esc(x.title)} · v${x.revision}</b><h3 class="space">${x.score} · ${esc(x.band)}</h3><p class="danger">${esc(x.alerts.join('、'))}</p><p class="muted">${esc(x.created)}</p></div>`,
+            `<div class="card space"><b>${esc(x.title)} · v${x.revision}</b><h3 class="space">${x.score} · ${esc(x.band)}</h3><p class="danger">${esc(x.alerts.join('、'))}</p><p class="muted">${esc(x.created)}</p>
+              ${button('case-task', '查看当时题目与作答', 'plain', `data-eid="${id}" data-id="${x.task}"`)}</div>`,
         )
         .join('') || empty('暂无测评记录'),
     )
@@ -335,6 +345,13 @@ forms['assign-form'] = async (f) => {
   toast(result.duplicate ? '同一任务已存在，未重复派发' : '任务已创建')
 }
 export async function caseView(eid, channel, ref, ok, frame) {
+  if (!channel || ['compare', 'query', 'decide'].includes(channel)) {
+    try {
+      return await workspace(+eid, channel, ref, ok, frame)
+    } catch (err) {
+      if (err.status !== 409) throw err
+    }
+  }
   const next = await get('overview', { eid })
   if (!ok()) return
   data = next
@@ -349,11 +366,24 @@ export async function caseView(eid, channel, ref, ok, frame) {
   )
   recentTasks()
   bindCaseDraft(channel === 'draft' ? ref : undefined)
+  watchCare($('#dm-content'), data, () => get('overview', { eid }), syncCase)
+  // 从待办的新标签页进入时，先在本次入组中核对编号，找不到就停在个案。
+  if (channel === 'document') {
+    const doc = data.documents.find(x => x.id === Number(ref))
+    if (doc) showDocument(doc, data)
+    else toast('本次入组未找到该档案')
+  }
+  if (channel === 'receipt') {
+    const todo = data.todos.find(x => x.id === Number(ref))
+    if (todo) await showTodo($('#dm-content'), todo.id, data.enrollment.id)
+    else toast('本次入组未找到该回执')
+  }
 }
 function bindCaseDraft(resume) {
   bindMeasurements(data)
   bindStage(data, stageSaved)
   const eid = data.enrollment.id
+  bindJourney(eid)
   bindAssist($('.case-assist'), async id => {
     const next = await get('overview', { eid })
     if (data.enrollment.id !== eid || !$('#dm-content')) return
@@ -363,16 +393,35 @@ function bindCaseDraft(resume) {
     bindCaseDraft(id)
   }, resume)
 }
-window.addEventListener(
-  'care-changed',
-  later(async (ev) => {
-    const eid = ev.detail
-    const next = await get('overview', { eid })
-    if (route()[0] === 'case' && +route()[1] === eid && $('#dm-content')) {
-      data = next
-      $('#dm-content').innerHTML = detailBody()
-      recentTasks()
-      bindCaseDraft()
-    }
-  }),
-)
+function syncCase(next) {
+  if (data.enrollment.id !== next.enrollment.id) return
+  const sameState = data.enrollment.state === next.enrollment.state
+  const changed = JSON.stringify(data.course) !== JSON.stringify(next.course)
+  data = next
+  state.today = next.today
+  const template = document.createElement('template')
+  template.innerHTML = detailBody()
+  const fresh = selector => $(selector, template.content)
+  // 确认阶段、草稿和弹窗可能正在编辑。只替换展示区，保留原表单及其并发校验依据。
+  if (sameState && $('.case-stage[open] form')) {
+    $('.case-progress').innerHTML = fresh('.case-progress').innerHTML
+  } else {
+    $('.dm-patient-hero').replaceWith(fresh('.dm-patient-hero'))
+    bindStage(data, stageSaved)
+  }
+  for (const selector of ['.case-journey', '.measurement-history', '.case-extra']) {
+    if ($(selector) && fresh(selector)) fresh(selector).open = $(selector).open
+  }
+  for (const selector of ['.journey-events', '.measurement-history']) carryHistory($(selector), fresh(selector))
+  $('.course-board').replaceWith(fresh('.course-board'))
+  $('.case-grid').replaceWith(fresh('.case-grid'))
+  recentTasks()
+  if (!sameState) {
+    $('.case-assist').replaceWith(fresh('.case-assist'))
+    bindCaseDraft()
+  } else {
+    bindMeasurements(data)
+    bindJourney(data.enrollment.id)
+    if (changed) refreshAssistContext($('.case-assist'), { fresh: fresh('.case-assist'), reason: '随访记录' })
+  }
+}

@@ -28,7 +28,7 @@ export function candidates(item) {
 function refresh(root, item) {
   root.outerHTML = candidates(item)
   const detail = $('#todo-detail')
-  $('.assist-facts', detail).outerHTML = todoFacts(item.course)
+  $('.assist-facts', detail).outerHTML = todoFacts(item)
 }
 
 actions['extract-values'] = async b => {

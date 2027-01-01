@@ -1,4 +1,4 @@
-import { esc } from './common.js'
+import { esc, watchVisible } from './common.js'
 import { icon } from './icons.js'
 import { handoff } from './handoff.js'
 import { attachments, picker } from './patient-forms.js'
@@ -75,7 +75,7 @@ const suggestions = [
   ['交上了吗', '我提交的资料收到了吗？'], ['医生回复', '医生怎么回复的？'], ['下次安排', '下次随访有什么安排？'],
 ]
 
-export function conversation(data, { root, doctor, assistant, main, request, run, failure, unbind, dialog, errorLine }) {
+export function conversation(data, { root, doctor, assistant, main, request, run, failure, unbind, dialog, errorLine, enter }) {
   document.title = assistant
   const single = data.projects.length === 1
   const requested = new URLSearchParams(location.search).get('eid')
@@ -177,18 +177,28 @@ export function conversation(data, { root, doctor, assistant, main, request, run
   }
 
   async function refresh() {
-    if (!round.eid) return
+    if (!round?.eid) return
     const current = round
     try {
-      const session = await request('consult/session?eid=' + current.eid)
+      const fixed = single && !requested
+      let session = await request('consult/session?watch=1' + (fixed ? '' : '&eid=' + current.eid))
+      if (!active(current)) return
+      // 固定入口结束旧入组后重新建会话，绝不把旧问题、临时文件带到新入组。
+      if (fixed && !session.projects?.some(p => p.eid === current.eid)) {
+        current.ended = true
+        return enter(session)
+      }
+      if (fixed && session.projects.length > 1) session = await request('consult/session?watch=1&eid=' + current.eid)
       show(session, current)
     } catch (err) {
-      if (active(current)) failure(err)
+      if (!active(current)) return
+      if ([401, 404, 409].includes(err.status)) current.ended = true
+      failure(err)
     }
   }
 
   const exit = () => {
-    if (round?.eid) request('consult/exit', params(), true).catch(() => {})
+    if (round?.eid && !round.ended) request('consult/exit', params(), true).catch(() => {})
   }
 
   function start(first = false) {
@@ -216,7 +226,7 @@ export function conversation(data, { root, doctor, assistant, main, request, run
     }, failure)
     syncFiles()
     if (first && single) show(data, current, true)
-    else if (ready) refresh()
+    else if (ready) watcher.wake()
     for (const b of chat.querySelectorAll('[data-quick]')) {
       b.onclick = () => ask(suggestions[Number(b.dataset.quick)][1])
     }
@@ -268,6 +278,7 @@ export function conversation(data, { root, doctor, assistant, main, request, run
         chat.querySelector('.chat-intro')?.remove()
         chat.querySelector('.quick-ask')?.remove()
         bubble('已提交给' + doctor + ' · 已收到', 'receipt')
+        watcher.wake()
       } })
     dialog.onclose = () => { if (active(current)) syncFiles() }
   }
@@ -331,14 +342,11 @@ export function conversation(data, { root, doctor, assistant, main, request, run
       ask(input.value.trim(), true)
     }
   }
-  const onVisible = () => {
-    if (document.visibilityState === 'visible' && chat.isConnected) refresh()
-  }
-  document.addEventListener('visibilitychange', onVisible)
+  const watcher = watchVisible(refresh, failure, 4000)
   start(true)
   return () => {
     resize.disconnect()
-    document.removeEventListener('visibilitychange', onVisible)
+    watcher.stop()
     menu.close()
     dialog.onclose = null
     uploads?.clear()

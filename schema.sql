@@ -273,3 +273,22 @@ CREATE TABLE knowledge_proposal(
     created TEXT NOT NULL, updated TEXT NOT NULL, item INTEGER, edition INTEGER,
     UNIQUE(owner,kind,signature), FOREIGN KEY(item,edition) REFERENCES knowledge_version(item,version));
 CREATE INDEX proposal_queue ON knowledge_proposal(owner,state,kind);
+
+-- v12 workspace
+CREATE TABLE attachment_extract(
+    id INTEGER PRIMARY KEY, eid INTEGER NOT NULL REFERENCES enrollment ON DELETE CASCADE,
+    doc INTEGER REFERENCES document ON DELETE CASCADE, attachment INTEGER NOT NULL REFERENCES attachment ON DELETE CASCADE,
+    attachment_sha TEXT NOT NULL, field_key TEXT NOT NULL, field_label TEXT NOT NULL, candidate_value TEXT,
+    unit TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('机读待核对','留空待补填','医生已核实','医生已订正')),
+    page INTEGER NOT NULL DEFAULT 1, evidence_text TEXT NOT NULL DEFAULT '', blank_reason TEXT NOT NULL DEFAULT '',
+    doctor_value TEXT, confirmed_by TEXT NOT NULL DEFAULT '', confirmed_at TEXT, engine TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(attachment,field_key));
+CREATE TABLE work_artifact(
+    id INTEGER PRIMARY KEY, eid INTEGER REFERENCES enrollment ON DELETE CASCADE,
+    scope_type TEXT NOT NULL CHECK(scope_type IN ('case','batch','kb')),
+    kind TEXT NOT NULL CHECK(kind IN ('visit_brief','delegation')), title TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL CHECK(state IN ('已准备','有新增资料','正在更新','需要复核','已失效')),
+    spec_json TEXT NOT NULL, hydrated_json TEXT NOT NULL, source_fingerprint TEXT NOT NULL,
+    covered_until TEXT NOT NULL, unread_note TEXT NOT NULL DEFAULT '', engine_meta TEXT NOT NULL DEFAULT '{}',
+    created TEXT NOT NULL, updated TEXT NOT NULL);
+CREATE INDEX artifact_eid ON work_artifact(eid,kind,updated DESC);
