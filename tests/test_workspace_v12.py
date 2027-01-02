@@ -40,7 +40,7 @@ class Deployment(unittest.TestCase):
             workspace.migrate(path)
             with closing(connect(path)) as c:
                 workspace.check_database(c)
-                self.assertEqual(workspace.schema_version(c),'12')
+                self.assertEqual(workspace.schema_version(c),workspace.SCHEMA_VERSION)
                 self.assertEqual(before,list(map(tuple,c.execute('SELECT * FROM enrollment'))))
                 self.assertEqual(len(c.execute('PRAGMA foreign_key_list(attachment_extract)').fetchall()),3)
                 self.assertRaises(Fault,demo_seed.reset,Scope(c,DOCTOR),{})
@@ -492,7 +492,7 @@ class Workspace(unittest.TestCase):
             cr, = [r for r in result['fields'] if r['field_label']=='肌酐']
             self.assertEqual(cr['candidate_value'],'96.5')
         body = '肌酐：88\n肌酐：96\n报告日：2026-01-01'
-        self.assertIsNone(b.normalize(b.rules(body),None)[0]['candidate_value'])
+        self.assertEqual([x['candidate_value'] for x in b.normalize(b.rules(body),None)[:2]],['88','96'])
 
 
 class Pi(unittest.IsolatedAsyncioTestCase):

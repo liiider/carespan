@@ -9,12 +9,12 @@ import { knowledgeView } from './library.js'
 import { assistantView, openDrawer, disconnect } from './chat.js'
 import { today, demoBar } from './today.js'
 const hubTabs = [
-  ['programs','随访方案'], ['personal','个人经验'], ['literature','文献资料'], ['scale','量表'], ['article','患教'],
+  ['programs','随访方案'], ['metrics','指标模板'], ['personal','个人经验'], ['literature','文献资料'], ['scale','量表'], ['article','患教'],
 ]
 function hubNav(selected) {
   const kind = route()[1]
   const active = selected === 'programs' ? selected :
-    ['personal','scale','article'].includes(kind) ? kind : 'literature'
+    ['metrics','personal','scale','article'].includes(kind) ? kind : 'literature'
   return `<nav class="ws-tabs" aria-label="方案与知识">${hubTabs.map(([id,label]) =>
     `<a href="#${id === 'programs' ? id : 'knowledge/'+id}" ${active === id ? 'class="on" aria-current="page"' : ''}>${label}</a>`
   ).join('')}</nav>`
@@ -57,7 +57,7 @@ export function frame(selected, content, classes = '') {
  ${state.home.demo_cloud === true ? demoBar() : ""}
  <footer class="sidebar-footer">
  <button type="button" class="doctor-settings" data-act="settings" aria-haspopup="dialog">
- <span class="doctor-avatar">${icon('user', 19)}</span><span class="flex"><b data-doctor-name>${esc(state.home.doctor.doctor_name)}</b><small>系统设置</small></span>${icon('next', 16)}
+ <span class="doctor-avatar">${icon('user', 19)}</span><span class="flex"><b data-doctor-name>${esc(state.home.doctor.doctor_name)}</b><small>${state.home.specialty?esc(state.home.doctor.doctor_dept)+' · ':''}系统设置</small></span>${icon('next', 16)}
  </button>
  ${button('logout', icon('exit'), 'plain', 'aria-label="退出登录" title="退出登录"')}</footer>
  </aside>

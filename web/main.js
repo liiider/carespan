@@ -6,7 +6,7 @@ import {
   state,
   route,
   refresh,
-  post,
+  get, post,
   mark,
   esc,
   fail,
@@ -18,16 +18,25 @@ document.body.className = state.role
 const view = doctor ? import('./doctor.js') : import('./patient.js')
 const legacy = doctor ? null : import('./legacy-login.js')
 
-function doctorLogin() {
+function doctorLogin(choices) {
   document.title = '随桥 · 医生登录'
   app.innerHTML = `<main class="login"><section class="login-card">
  <div class="login-splash"><div class="brand">${mark}随桥 CareSpan</div><h1>医生工作台</h1><img class="hospital" src="/campus.svg" alt=""></div>
- <form id="doctor-login"><h2>欢迎登录</h2><p>登录医生工作台</p>
+ <form id="doctor-login"><h2>欢迎登录</h2>${choices.length ? `
+ <div class="specialty-list">
+ <button type="button" data-act="specialty-login" data-id="thoracic">胸外科医生 · Dr. Alex<small>肺结节与肺癌围术期随访</small></button>
+ <button type="button" data-act="specialty-login" data-id="endocrine">内分泌科医生 · Dr. Claire<small>糖尿病与慢性肾病长期随访</small></button>
+ </div><details><summary>账号密码登录</summary>` : '<p>登录医生工作台</p>'}
  <label>用户名<input name="user" type="text" placeholder="用户名" required autocomplete="off" value="doctor"></label>
  <label>密码<input name="password" type="password" placeholder="密码" required autocomplete="off" value="demo"></label>
  <button type="submit" class="btn primary wide">登录</button><p class="form-error error" hidden role="alert"></p>
- </form></section></main>`
-  $('#doctor-login input').focus()
+ ${choices.length?'</details>':''}</form></section></main>`
+  if (!choices.length) $('#doctor-login input').focus()
+}
+actions['specialty-login'] = async b => {
+  await post('login',{specialty:b.dataset.id})
+  history.replaceState(null,'','#today')
+  location.reload()
 }
 forms[doctor ? 'doctor-login' : 'patient-login'] = async (f) => {
   await post('login', values(f))
@@ -59,7 +68,10 @@ async function render() {
   } catch (e) {
     if (!isCurrent()) return
     if (e.status === 401) {
-      if (doctor) doctorLogin()
+      if (doctor) {
+        const choices = await get('specialties').catch(()=>[])
+        if (isCurrent()) doctorLogin(choices)
+      }
       else (await legacy).legacyLogin()
       return
     }

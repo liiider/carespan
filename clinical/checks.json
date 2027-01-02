@@ -1,0 +1,11 @@
+{
+  "surgery":{"side":"手术侧别","lobe":"肺叶","approach":"手术入路","resection":"切除范围"},
+  "uncertain":["","未知","不详","待核实","未注明","待确认","不明确","未记录","—"],
+  "aliases":{"side":{"左肺":"左","左侧":"左","右肺":"右","右侧":"右"}},
+  "decision_reports":{"cea":{"metric":"cea"},"ct":{"document":"CT"}},
+  "pending":["未收到","待确认","未确认","待补交"],
+  "readiness":["preparation","decision"],
+  "medication":"plan",
+  "events":{"hypoglycemia":"自述低血糖"},
+  "followup":{"adjustment":["potassium","creatinine"]}
+}

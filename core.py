@@ -139,6 +139,11 @@ def auth(c, role, name, d):
         require(item and item['expires'] > now, '验证码已过期，请重新获取')
         require(name == 'login' and str(d.get('code', '')) == item['code'], '验证码不正确')
         c.execute('DELETE FROM challenge WHERE family=?', (owner,))
+    return create_session(c, owner)
+
+
+def create_session(c, owner):
+    now = time.time()
     c.execute('DELETE FROM sessions WHERE expires<=?', (now,))
     key = secrets.token_urlsafe(32)
     c.execute('INSERT INTO sessions VALUES (?,?,?)', (key, owner, now + 43200))

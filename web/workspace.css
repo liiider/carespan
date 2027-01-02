@@ -285,3 +285,125 @@
   .ws-progress { animation:ws-breathe 2s ease-in-out infinite alternate }
   @keyframes ws-breathe { to { opacity:1 } }
 }
+
+/* 指标与沟通草稿 */
+.ws-series + .ws-series { border-top: 1px solid var(--line); padding-top: 20px }
+.ws-plot, .metric-scroll { overflow-x: auto; min-width: 0 }
+.ws-plot svg { display: block; fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums }
+.ws-number { font-size: 12px; font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: white; stroke-width: 3px }
+.ws-flag { color: #d93829 }
+.ws-series :is(td,th) { padding: 7px 9px }
+.ws-note { padding: 9px 12px; background: #fff6e6; color: #825118; border-radius: 6px; font-size: 13px; line-height: 1.5 }
+.ws-viewer .ws-note { margin-bottom: 12px }
+.ws-draft { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 12px }
+.ws-draft section { border-radius: 6px; background: white; padding: 12px; border: 1px solid var(--line); overflow-wrap: anywhere }
+.ws-draft section:first-child { background: var(--surface-fill); border-color: transparent }
+.ws-draft .ws-row { min-height: 28px; margin-bottom: 6px }
+.metric-section { margin: 28px 0 }
+.metric-section h2 { font-size: 16px; margin-bottom: 10px }
+.metric-row, .metric-head {
+  display: grid; grid-template-columns: 2fr 1fr 1.2fr 1.2fr 12px; gap: 14px; align-items: center;
+  width: 100%; min-width: 680px; padding: 11px 12px; text-align: left; font-variant-numeric: tabular-nums;
+  background: transparent; color: var(--ink); font-size: 14px; overflow-wrap: anywhere;
+}
+.metric-row { border-top: 1px solid var(--line); border-radius: 0 }
+.metric-row:hover { background: var(--surface-fill); border-radius: 6px }
+.metric-head, .metric-row small { font-size: 12px; color: var(--muted) }
+.metric-row small:last-child { display: block; margin-top: 3px }
+
+.specialty-list { display:grid; gap:10px; margin:28px 0 18px }
+.specialty-list button {
+  padding:16px 18px; display:grid; gap:5px; text-align:left; font-weight:600;
+  border:1px solid var(--line); border-radius:8px; background:white; color:var(--text)
+}
+.specialty-list button:hover { background:#f6faff; border-color:#87b8eb }
+.specialty-list small, .clinical small { color:var(--muted); font-weight:400 }
+#doctor-login summary, .metric-other summary { cursor:pointer; color:#0062c4; padding:8px 0 }
+#doctor-login summary { list-style: none }
+#doctor-login summary::-webkit-details-marker { display: none }
+.ws-card.clinical { min-width:0; border-radius:8px; font-variant-numeric:tabular-nums }
+.clinical-fields { display:flex; flex-wrap:wrap; gap:14px 26px; margin-top:14px }
+.clinical-fields small { display:block; margin-bottom:4px }
+.clinical-source { color:inherit; text-decoration:underline dotted #acb4be; text-underline-offset:4px }
+.clinical-source:hover { color:#0062c4 }
+.clinical-line { display:flex; align-items:baseline; gap:14px; padding-top:10px }
+.clinical .table-wrap { margin-top:12px; overflow:auto }
+.clinical-table :is(th,td) { padding:10px; font-size:13px; white-space:nowrap }
+.clinical-table .clinical-change { color:#935000; background:#fff7e9; white-space:normal; min-width:140px }
+.clinical-alert { color:#b31b29 }
+.clinical h3 + p { margin-top:6px; color:var(--muted) }
+.ws .clinical h2 { margin:0; font-size:17px; color:var(--ink) }
+.clinical-table th[scope=row] { text-align:left; white-space:normal; min-width:90px }
+.clinical-table td .ws-status { display:block; width:fit-content; margin-top:3px }
+
+/* 专病队列与个案文稿 */
+.pm-picker, .pm-picker > div { min-width:0 }
+@media (min-width: 921px) {
+  .patient-management:has(.cohort-bar) { grid-template-columns:min(445px,44%) minmax(0,1fr) }
+}
+.cohort-bar {
+  display:flex; align-items:center; gap:14px; margin:8px 0 0;
+  overflow-x:auto; scrollbar-width:thin; border-bottom:1px solid var(--line);
+}
+.cohort-bar button {
+  flex:none; white-space:nowrap; padding:8px 0; border-bottom:2px solid transparent;
+  color:var(--muted); font-size:13px; border-radius:0;
+}
+.cohort-bar button:hover { color:var(--ink) }
+.cohort-bar button[aria-pressed=true] { color:var(--dark); border-color:var(--brand); font-weight:600 }
+.pm-patient-card .cohort-reason { max-width:48%; font-size:12px; text-align:right; margin:0 }
+.case-outputs { justify-content:flex-end; gap:20px }
+#ws-content:has(.case-outputs) { padding-top:16px }
+.guidance-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(155px,35%); gap:12px }
+.guidance-preview { max-width:390px; margin:0 auto; padding:20px; background:var(--paper); border:1px solid var(--line); border-radius:12px }
+.guidance-preview small { display:block; margin-top:18px }
+@media (max-width: 500px) {
+  .guidance-fields { grid-template-columns:1fr }
+  .case-outputs { gap:14px }
+}
+.mdt-dialog { background:white }
+.mdt-dialog .dialog-title { margin:0 }
+.mdt-tools {
+  position:sticky; top:-24px; z-index:1; padding:12px 0; gap:18px; background:white;
+  border-bottom:1px solid var(--line);
+}
+.mdt-tools small { color:var(--muted) }
+.mdt-sheet { color:#1d1d1f; padding:24px; font-size:14px; line-height:1.65; font-variant-numeric:tabular-nums }
+.mdt-sheet header { text-align:center; padding-bottom:14px; border-bottom:2px solid currentColor }
+.mdt-sheet h2 { font-size:22px; letter-spacing:.06em; margin-bottom:8px }
+.mdt-sheet h3 { font-size:1.06em; margin-bottom:5px }
+.mdt-sheet section { padding:12px 0; border-bottom:1px solid #d2d2d7 }
+.mdt-sheet p { margin:3px 0; overflow-wrap:anywhere }
+.mdt-sheet a, .mdt-sheet footer { color:#54545a; font-size:.88em }
+.mdt-sheet footer { padding-top:12px }
+.mdt-sheet table { table-layout:fixed; font-size:inherit }
+.mdt-sheet :is(th,td) {
+  padding:6px; vertical-align:top; white-space:normal; overflow-wrap:anywhere;
+  font-size:.95em; line-height:1.5; background:none; border-color:#c8c8cc;
+}
+.mdt-sheet th:nth-child(2) { width:31% }
+@media screen and (max-width:600px) {
+  .mdt-sheet { padding:16px 0 }
+  .mdt-sheet table, .mdt-sheet tbody, .mdt-sheet tr, .mdt-sheet td, .mdt-sheet th { display:block }
+  .mdt-sheet thead { display:none }
+  .mdt-sheet td { border:0; padding:2px 6px }
+  .mdt-option td:nth-child(2)::before { content:"依据　" }
+  .mdt-option td:nth-child(3)::before { content:"局限　" }
+  .mdt-option td:nth-child(4)::before { content:"待议　" }
+}
+#mdt-print { display:none }
+@media print {
+  @page { size:A4; margin:16mm 17mm }
+  html:has(#mdt-print), body:has(#mdt-print) {
+    display:block; height:auto; max-height:none; margin:0; overflow:visible; background:white;
+  }
+  body:has(#mdt-print) > :not(#mdt-print), .mdt-dialog::backdrop { display:none !important }
+  #mdt-print { display:block; padding:0; color:black; font-size:10pt; line-height:1.45 }
+  #mdt-print header { padding-bottom:8pt }
+  #mdt-print h2 { font-size:16pt }
+  #mdt-print h3 { break-after:avoid; margin-bottom:2pt }
+  #mdt-print section { padding:5pt 0 }
+  #mdt-print p { margin:1pt 0; orphans:2; widows:2 }
+  #mdt-print a { text-decoration:none; color:inherit }
+  #mdt-print .mdt-option, #mdt-print section:last-of-type, #mdt-print p { break-inside:avoid }
+}

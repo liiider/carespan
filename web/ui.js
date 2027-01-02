@@ -28,6 +28,7 @@ export const fmtDate = (s, week = false) => {
 }
 export function url(name, params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null))
+  if (state.home?.specialties?.length) query.set('_workspace',state.home.specialty || 'base')
   return '/api/' + state.role + '/' + name + (query.size ? '?' + query : '')
 }
 export function patientUrl(path) {

@@ -1,0 +1,380 @@
+{
+  "内分泌与肾病": [
+    {
+      "metric_key": "creatinine",
+      "label": "肌酐",
+      "aliases": [
+        "血肌酐",
+        "血清肌酐",
+        "Scr",
+        "Cr"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "血清",
+      "canonical_unit": "μmol/L",
+      "ref_low": 44,
+      "ref_high": 97,
+      "ref_text": "",
+      "unit_rules": {
+        "mg/dL": 88.4
+      },
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "14682-9",
+      "ucum": "umol/L"
+    },
+    {
+      "metric_key": "egfr",
+      "label": "估算肾小球滤过率",
+      "aliases": [
+        "eGFR"
+      ],
+      "quantity_kind": "rate",
+      "specimen": "血清",
+      "canonical_unit": "mL/min/1.73m²",
+      "ref_low": 90,
+      "ref_high": null,
+      "ref_text": "≥90",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "62238-1",
+      "ucum": "mL/min/{1.73_m2}"
+    },
+    {
+      "metric_key": "hba1c",
+      "label": "糖化血红蛋白",
+      "aliases": [
+        "HbA1c"
+      ],
+      "quantity_kind": "ratio",
+      "specimen": "全血",
+      "canonical_unit": "%",
+      "ref_low": 4,
+      "ref_high": 6,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "4548-4",
+      "ucum": "%"
+    },
+    {
+      "metric_key": "glucose",
+      "label": "空腹血糖",
+      "aliases": [
+        "血糖",
+        "FPG",
+        "空腹静脉血糖"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "静脉血",
+      "canonical_unit": "mmol/L",
+      "ref_low": 3.9,
+      "ref_high": 6.1,
+      "ref_text": "",
+      "unit_rules": {
+        "mg/dL": 0.0555
+      },
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "14771-0",
+      "ucum": "mmol/L"
+    },
+    {
+      "metric_key": "urine_albumin_conc",
+      "label": "尿微量白蛋白浓度",
+      "aliases": [
+        "尿白蛋白浓度",
+        "点尿微量白蛋白",
+        "尿微量白蛋白"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "点尿",
+      "canonical_unit": "mg/L",
+      "ref_low": 0,
+      "ref_high": 20,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "14957-5",
+      "ucum": "mg/L"
+    },
+    {
+      "metric_key": "urine_albumin_24h",
+      "label": "24小时尿微量白蛋白总量",
+      "aliases": [
+        "24小时尿白蛋白总量",
+        "24h尿白蛋白",
+        "24小时尿微量白蛋白"
+      ],
+      "quantity_kind": "mass_24h",
+      "specimen": "24小时尿",
+      "canonical_unit": "mg/24h",
+      "ref_low": 0,
+      "ref_high": 30,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "14956-7",
+      "ucum": "mg/(24.h)"
+    },
+    {
+      "metric_key": "uacr",
+      "label": "尿白蛋白/肌酐比值",
+      "aliases": [
+        "UACR",
+        "ACR"
+      ],
+      "quantity_kind": "ratio",
+      "specimen": "随机尿",
+      "canonical_unit": "mg/g",
+      "ref_low": 0,
+      "ref_high": 30,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "32294-1",
+      "ucum": "mg/g"
+    },
+    {
+      "metric_key": "uric_acid",
+      "label": "血尿酸",
+      "aliases": [
+        "尿酸",
+        "UA"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "血清",
+      "canonical_unit": "μmol/L",
+      "ref_low": 150,
+      "ref_high": 420,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "14933-6",
+      "ucum": "umol/L"
+    },
+    {
+      "metric_key": "albumin",
+      "label": "血清白蛋白",
+      "aliases": [
+        "白蛋白",
+        "ALB"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "血清",
+      "canonical_unit": "g/L",
+      "ref_low": 35,
+      "ref_high": 50,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "1751-7",
+      "ucum": "g/L"
+    },
+    {
+      "metric_key": "sbp",
+      "label": "收缩压",
+      "aliases": [
+        "SBP",
+        "高压"
+      ],
+      "quantity_kind": "pressure",
+      "specimen": "血压测量",
+      "canonical_unit": "mmHg",
+      "ref_low": 90,
+      "ref_high": 130,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "8480-6",
+      "ucum": "mm[Hg]"
+    },
+    {
+      "metric_key": "dbp",
+      "label": "舒张压",
+      "aliases": [
+        "DBP",
+        "低压"
+      ],
+      "quantity_kind": "pressure",
+      "specimen": "血压测量",
+      "canonical_unit": "mmHg",
+      "ref_low": 60,
+      "ref_high": 80,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "8462-4",
+      "ucum": "mm[Hg]"
+    },
+    {
+      "metric_key": "potassium",
+      "label": "血钾",
+      "aliases": [
+        "钾",
+        "K+",
+        "血清钾"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "血清",
+      "canonical_unit": "mmol/L",
+      "ref_low": 3.5,
+      "ref_high": 5.5,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "2823-3",
+      "ucum": "mmol/L"
+    },
+    {
+      "metric_key": "glucose_2h",
+      "label": "餐后2小时血糖",
+      "aliases": [
+        "餐后血糖",
+        "2hPG",
+        "PBG"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "静脉血",
+      "canonical_unit": "mmol/L",
+      "ref_low": 3.9,
+      "ref_high": 7.8,
+      "ref_text": "",
+      "unit_rules": {
+        "mg/dL": 0.0555
+      },
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "14743-9",
+      "ucum": "mmol/L"
+    },
+    {
+      "metric_key": "weight",
+      "label": "体重",
+      "aliases": [
+        "居家体重"
+      ],
+      "quantity_kind": "mass",
+      "specimen": "体征测量",
+      "canonical_unit": "kg",
+      "ref_low": null,
+      "ref_high": null,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "29463-7",
+      "ucum": "kg"
+    },
+    {
+      "metric_key": "ldl_c",
+      "label": "低密度脂蛋白胆固醇",
+      "aliases": [
+        "LDL-C",
+        "LDL"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "血清",
+      "canonical_unit": "mmol/L",
+      "ref_low": 0,
+      "ref_high": 2.6,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "内分泌与肾病",
+      "loinc": "39469-2",
+      "ucum": "mmol/L"
+    }
+  ],
+  "胸外科术后": [
+    {
+      "metric_key": "cea",
+      "label": "癌胚抗原",
+      "aliases": [
+        "CEA",
+        "肿瘤标志物CEA"
+      ],
+      "quantity_kind": "concentration",
+      "specimen": "血清",
+      "canonical_unit": "ng/mL",
+      "ref_low": 0,
+      "ref_high": 5,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "胸外科术后",
+      "loinc": "2039-6",
+      "ucum": "ng/mL"
+    },
+    {
+      "metric_key": "nodule_diameter",
+      "label": "主病灶/残端测量径线",
+      "aliases": [
+        "病灶径线",
+        "结节直径",
+        "残端径线"
+      ],
+      "quantity_kind": "length",
+      "specimen": "胸部影像",
+      "canonical_unit": "mm",
+      "ref_low": null,
+      "ref_high": null,
+      "ref_text": "",
+      "unit_rules": {
+        "cm": 10.0
+      },
+      "display_mode": "trend",
+      "specialty": "胸外科术后",
+      "loinc": "",
+      "ucum": "mm"
+    },
+    {
+      "metric_key": "pain_nrs",
+      "label": "术后疼痛评分",
+      "aliases": [
+        "NRS",
+        "疼痛评分"
+      ],
+      "quantity_kind": "score",
+      "specimen": "症状自评",
+      "canonical_unit": "分",
+      "ref_low": 0,
+      "ref_high": 3,
+      "ref_text": "",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "胸外科术后",
+      "loinc": "",
+      "ucum": "{score}"
+    },
+    {
+      "metric_key": "fev1_pct",
+      "label": "肺功能 FEV1 占预计值",
+      "aliases": [
+        "FEV1%pred",
+        "FEV1占预计值"
+      ],
+      "quantity_kind": "ratio",
+      "specimen": "肺功能",
+      "canonical_unit": "%",
+      "ref_low": 80,
+      "ref_high": null,
+      "ref_text": "≥80",
+      "unit_rules": {},
+      "display_mode": "trend",
+      "specialty": "胸外科术后",
+      "loinc": "20152-5",
+      "ucum": "%"
+    }
+  ]
+}

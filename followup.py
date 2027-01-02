@@ -68,7 +68,7 @@ def check_reports(s, d, eid):
                 '患者刚提交了新的报告，请核对后再决定是否需要上传', 409)
 
 
-def create(s, d, *, supplement=False):
+def create(s, d, *, supplement=False, guidance=False):
     s.medical()
     require(d.get('confirmed') is True, '请确认收件人、日期和任务内容')
     c = s.db
@@ -91,6 +91,8 @@ def create(s, d, *, supplement=False):
             payload, ref, revision = {}, None, None
         else:
             title, payload, ref, revision = care.task_content(c, d)
+            if guidance:
+                payload['guidance'] = True
     allow = d.get('allow_upload', bool(parent and parent['allow_upload']))
     require(type(allow) is bool, '请检查上传选项')
     allow = allow or kind == 'report'

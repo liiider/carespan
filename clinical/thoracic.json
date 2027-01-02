@@ -1,0 +1,18 @@
+{
+  "group":"胸外科术后",
+  "cohort_filters":[
+    {"key":"postop","label":"肺癌术后","source":"fact","field":"diagnosis","pattern":"^肺[^，。；]*癌术后"},
+    {"key":"egfr_pos","label":"EGFR 阳性","source":"fact","field":"gene","pattern":"^EGFR[^，。；、]*阳性","exclude":"阴性|未检出|疑似|待确认|弱阳性待核"},
+    {"key":"nodule_watch","label":"持续观察结节","source":"lesions","min_dates":2},
+    {"key":"pending_checks","label":"核查待闭环","source":"checks"}
+  ],
+  "guidance":{
+    "stages":{"术前准备":"入院前，请核对以下准备事项。","术后 1 周出院核对":"出院后首次复诊，请带上出院小结。","术后 1 个月复查":"术后一个月复诊，请带上近期检查报告。","术后 3 个月长期随访":"术后复诊时，请告诉医生近期的恢复情况。","影像随访":"复诊时，请带上历次影像和报告，方便医生对照。"},
+    "items":{"ct":"带上胸部 CT 的影像和报告。","cea":"带上癌胚抗原（CEA）检查报告。","consult":"带上心内科会诊记录。","training":"准备好呼吸训练记录。","plan":"请与医生核对手术前后的用药安排。"}
+  },
+  "profile":{"手术":["operation"],"病理":["pathology","margin"],"分期":["stage"],"分子基因":["gene"],"残余结节":["residual"]},
+  "lesion":{"title":"肺结节历次演变矩阵","columns":{"date":"检查日","density":"密度","diameter":"总径 mm","solid":"实性径 mm","shape":"形态","change":"较前","source_ref":"原件"}},
+  "postoperative":{"zone":"术区","stump":"残端","effusion":"积液","nodes":"淋巴结","other":"其他结节"},
+  "preparation":{"consult":"心内科会诊","training":"呼吸训练","plan":"围术期安排"},
+  "medication":"用药与围术期核对"
+}

@@ -9,6 +9,10 @@ export function bubble(prompt,name,stamp) {
 }
 
 export function reply(a) {
+  if (a.output==='mdt_sheet') return `<section class="ws-card feed-reply ws-row" data-artifact-id="${a.id}">
+    <h3 class="ws-grow">${esc(a.title)} · ${esc(a.patient_name)}</h3>
+    <small>${esc(a.state)}</small>${button('mdt-open','查看留档','ws-link-btn',`data-id="${a.id}"`)}
+    <a class="ws-link-btn" href="#case/${a.eid}">进入个案 ›</a></section>`
   return `<section class="ws-card feed-reply" data-artifact-id="${a.id}" data-manuscript>
     <header class="ws-row"><h3 class="ws-grow">${esc(a.title || '整理记录')}</h3>
       ${a.state==='已失效'?'':copyButton+refreshButton(a)}

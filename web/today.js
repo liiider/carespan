@@ -4,8 +4,15 @@ import { badge, time, chevron, displayText } from './artifact.js'
 import { qrSvg } from './qr.js'
 
 export function demoBar(compact=false) {
-  const links = `${button('demo-mobile','手机体验','ws-link-btn')} · ${button('demo-reset','重置','ws-link-btn')}`
+  const switcher = state.home.specialties?.length ? button('switch-specialty','切换科室','ws-link-btn')+' · ' : ''
+  const links = `${switcher}${button('demo-mobile','手机体验','ws-link-btn')} · ${button('demo-reset','重置','ws-link-btn')}`
   return compact ? `<span>${links}</span>` : `<div class="ws-demo-card">线上体验 · 虚构数据<div>${links}</div></div>`
+}
+actions['switch-specialty'] = async () => {
+  const specialty = state.home.specialties.find(key=>key!==state.home.specialty)
+  await post('switch-specialty',{specialty})
+  history.replaceState(null,'','#today')
+  location.reload()
 }
 actions['demo-reset'] = () => confirmAction('重置演示','本次演示的提交和修改将被清除。', async () => {
   await post('demo-reset')
@@ -58,7 +65,7 @@ export function todoRows(items) {
 
 function alertLink(a) {
   const path = '#case/'+a.eid
-  if (a.kind==='conflict') return path+'/compare'
+  if (a.kind==='conflict') return path+'/compare/'+encodeURIComponent(a.refs.slice(0,2).join(','))
   if (a.kind==='blank' && a.refs?.[0]?.startsWith('E:')) return path+'/compare/'+a.refs[0]
   return path
 }

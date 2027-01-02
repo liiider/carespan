@@ -155,7 +155,8 @@ async function task() {
     const [year, month, date] = t.due.split('-').map(Number)
     return main(`${identity(t)}<section class="card status-panel">
       <span class="status-icon">${icon('clock', 32)}</span><h1>${esc(t.title)}</h1>
-      <p>这次随访还没开始。<br>请从 <b>${year}年${month}月${date}日</b> 起<br>再打开这个链接。</p>
+      ${t.payload?.guidance ? taskBody(t)+'<p class="space">请从 '+esc(t.due)+' 起再打开链接提交。</p>' :
+      `<p>这次随访还没开始。<br>请从 <b>${year}年${month}月${date}日</b> 起<br>再打开这个链接。</p>`}
       </section>${contact(t)}`, 'single')
   }
   const deadline = `${Number(t.expires.slice(5, 7))}月${Number(t.expires.slice(8, 10))}日 ${t.expires.slice(11, 16)}`

@@ -292,3 +292,44 @@ CREATE TABLE work_artifact(
     covered_until TEXT NOT NULL, unread_note TEXT NOT NULL DEFAULT '', engine_meta TEXT NOT NULL DEFAULT '{}',
     created TEXT NOT NULL, updated TEXT NOT NULL);
 CREATE INDEX artifact_eid ON work_artifact(eid,kind,updated DESC);
+
+-- v13 dossier
+CREATE TABLE IF NOT EXISTS metric_template(
+    id INTEGER PRIMARY KEY, owner TEXT NOT NULL, metric_key TEXT NOT NULL, specialty TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL, aliases_json TEXT NOT NULL DEFAULT '[]', quantity_kind TEXT NOT NULL DEFAULT 'value',
+    specimen TEXT NOT NULL DEFAULT '', canonical_unit TEXT NOT NULL DEFAULT '', unit_rules_json TEXT NOT NULL DEFAULT '{}',
+    ref_low REAL, ref_high REAL, ref_text TEXT NOT NULL DEFAULT '', display_mode TEXT NOT NULL DEFAULT 'trend',
+    is_custom INTEGER NOT NULL DEFAULT 1, active INTEGER NOT NULL DEFAULT 1,
+    created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(owner,metric_key));
+CREATE TABLE IF NOT EXISTS attachment_envelope(
+    attachment INTEGER PRIMARY KEY REFERENCES attachment ON DELETE CASCADE,
+    eid INTEGER NOT NULL REFERENCES enrollment ON DELETE CASCADE, document_type TEXT NOT NULL DEFAULT '',
+    institution TEXT NOT NULL DEFAULT '', specimen TEXT NOT NULL DEFAULT '', body_site TEXT NOT NULL DEFAULT '',
+    exam_date TEXT, report_date TEXT, conclusion_raw TEXT NOT NULL DEFAULT '', notes_json TEXT NOT NULL DEFAULT '[]',
+    engine TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, updated TEXT NOT NULL);
+ALTER TABLE attachment_extract ADD COLUMN reference_raw TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachment_extract ADD COLUMN abnormal_flag TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachment_extract ADD COLUMN specimen TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachment_extract ADD COLUMN method TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachment_extract ADD COLUMN canonical_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachment_extract ADD COLUMN normalized_value REAL;
+ALTER TABLE attachment_extract ADD COLUMN normalized_unit TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachment_extract ADD COLUMN source_flag TEXT NOT NULL DEFAULT '';
+
+-- v14 clinical
+CREATE TABLE IF NOT EXISTS clinical_entity(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, eid INTEGER NOT NULL REFERENCES enrollment ON DELETE CASCADE,
+    entity_key TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('surgery','lesion','medication','condition','decision')),
+    label TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}', active INTEGER NOT NULL DEFAULT 1,
+    created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(eid,entity_key), UNIQUE(eid,id));
+CREATE TABLE IF NOT EXISTS clinical_fact(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, eid INTEGER NOT NULL REFERENCES enrollment ON DELETE CASCADE,
+    entity_id INTEGER REFERENCES clinical_entity ON DELETE CASCADE, category TEXT NOT NULL,
+    field_key TEXT NOT NULL, field_label TEXT NOT NULL, value TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '',
+    clinical_date TEXT, source_ref TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '医生已核实' CHECK(status IN ('原件记载','机读待核对','留空待补填','医生已核实','医生已订正')),
+    previous INTEGER UNIQUE REFERENCES clinical_fact, version INTEGER NOT NULL DEFAULT 1,
+    created TEXT NOT NULL, updated TEXT NOT NULL, UNIQUE(eid,id),
+    FOREIGN KEY(eid,entity_id) REFERENCES clinical_entity(eid,id) ON DELETE CASCADE,
+    FOREIGN KEY(eid,previous) REFERENCES clinical_fact(eid,id));
+CREATE INDEX IF NOT EXISTS fact_eid ON clinical_fact(eid,entity_id,clinical_date);

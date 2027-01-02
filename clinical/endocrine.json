@@ -1,0 +1,16 @@
+{
+  "group":"内分泌与肾病",
+  "cohort_filters":[
+    {"key":"ckd_g3","label":"CKD G3 及以上","source":"fact","field":"stage","pattern":"^(?:CKD\\s*)?G[345](?:[ab])?(?![0-9])"},
+    {"key":"renal_abnormal","label":"肾功/蛋白尿异常","source":"abnormal","metrics":["egfr","uacr","creatinine","urine_albumin_conc","urine_albumin_24h"],"flags":["H","L","↑","↓","异常"]},
+    {"key":"hypoglycemia","label":"近期低血糖","source":"event","field":"hypoglycemia","days":30,"exclude":"否认|未发生|无低血糖"},
+    {"key":"med_gap","label":"调药复查缺项","source":"checks","category":"med_followup"}
+  ],
+  "guidance":{
+    "stages":{"长期随访":"复诊时，请带上近期的血糖和血压记录。","居家监测":"请整理居家血糖记录，并标明测量时间。","基线评估":"初次评估时，请带上既往检查报告。","肾功能预警复核":"复诊时，请带上近期的肾功能检查报告。"},
+    "items":{"potassium":"带上调整用药后的血钾复查报告。","creatinine":"带上调整用药后的肌酐复查报告。","urine_albumin_conc":"带上完整的尿微量白蛋白报告。","hypoglycemia":"记录血糖偏低时的读数、时间和当时的感受。"}
+  },
+  "profile":{"糖尿病基础":["history"],"CKD 分期":["stage"],"四联指标":["hba1c","egfr","uacr","sbp"],"并发症":["complication"],"当前用药":["drug"]},
+  "matrix":{"title":"糖肾联合指标与治疗事件矩阵","keys":["hba1c","glucose","creatinine","egfr","uacr","urine_albumin_conc","potassium","sbp","glucose_2h"],"labels":{"hba1c":"HbA1c","egfr":"eGFR","uacr":"UACR","sbp":"家庭收缩压"},"events":"治疗调整"},
+  "medication":"当前用药与治疗变更"
+}

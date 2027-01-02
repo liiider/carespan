@@ -11,7 +11,7 @@ from programs import save_program
 from care import EXPERIENCE, add_member, dispatch, join, submission
 from core import ARCHIVE_PROGRAM, DEMO_MOBILE, DOCTOR, DOCTOR_DEFAULTS, Scope, member_code, phone_owner, stamp
 
-SCHEMA_VERSION = '12'
+SCHEMA_VERSION = '14'
 SNAPSHOT = {'来源': '虚构成员旅程', '旅程版本': 'v7', '关键信息': 4, '已溯源': 4,
             '说明': '阶段与推荐来自预设资料，问卷结果不改变阶段。'}
 PROTECTED = ('member', 'enrollment', 'task', 'document', 'attachment', 'conversation', 'message', 'notice',
@@ -158,7 +158,10 @@ def upgrade(c):
             upgrade_v4(c)
         for target in range(max(5, int(version) + 1), 12):
             upgrade_section(c, target)
-        upgrade_v12(c)
+        if int(version) < 12:
+            upgrade_v12(c)
+        for target in range(max(13, int(version)+1), int(SCHEMA_VERSION)+1):
+            upgrade_section(c, target)
         check_database(c)
     except BaseException:
         c.execute('ROLLBACK TO upgrade_schema')
@@ -191,6 +194,10 @@ def compare_originals(original, upgraded):
         tables += ('kb_file', 'kb_version', 'kb_page', 'kb_job', 'kb_change')
     if int(version) >= 11:
         tables += ('wiki_topic','wiki_scan','wiki_entry','wiki_impact','wiki_action','knowledge_proposal')
+    if int(version) >= 12:
+        tables += ('attachment_extract','work_artifact')
+    if int(version) >= 13:
+        tables += ('metric_template','attachment_envelope')
     for table in tables:
         before = original.execute(f'SELECT * FROM {table} ORDER BY rowid')
         columns = ','.join('"' + field[0].replace('"', '""') + '"' for field in before.description)
@@ -249,7 +256,7 @@ def load_journey(c, eid):
     c.execute('DELETE FROM notice WHERE eid=?', (eid,))
 
 
-def populate(c, initial):
+def populate(c, initial, specialty='all'):
     if initial not in ('demo', 'blank', 'empty', 'joined', 'pending', 'answered'):
         raise ValueError(initial)
     imported = initial not in ('blank', 'demo') and CATALOG.is_file()
@@ -264,7 +271,7 @@ def populate(c, initial):
         c.executemany('INSERT INTO meta VALUES(?,?)', DOCTOR_DEFAULTS.items())
         if initial == 'demo':
             import demo_seed
-            demo_seed.seed(c)
+            demo_seed.seed(c, specialty)
             return
         if initial == 'blank':
             return
@@ -298,7 +305,7 @@ def memory(initial='answered'):
     return c
 
 
-def initialize(path, initial='answered'):
+def initialize(path, initial='answered', specialty='all'):
     path = Path(path)
     if path.resolve() == CATALOG.resolve():
         raise ValueError('请使用独立的工作数据库')
@@ -307,7 +314,7 @@ def initialize(path, initial='answered'):
         with tempfile.TemporaryDirectory(dir=path.parent) as folder:
             tmp = Path(folder) / 'working.sqlite3'
             with closing(connect(tmp)) as c:
-                populate(c, initial)
+                populate(c, initial, specialty)
                 check_database(c)
             tmp.chmod(0o600)
             try:

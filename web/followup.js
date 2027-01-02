@@ -15,8 +15,8 @@ const expiry = date => {
 }
 
 // 只在需要原件时读取本次入组的转交材料。切换收件人会立刻清空旧结果。
-const reportHint = '<aside class="received-reports" aria-live="polite" hidden></aside>'
-async function checkReports(f, eid) {
+export const reportHint = '<aside class="received-reports" aria-live="polite" hidden></aside>'
+export async function checkReports(f, eid) {
   const pane = $('.received-reports', f)
   const submit = $('[type=submit]', f)
   const ticket = {}

@@ -33,6 +33,7 @@ import {
   originalText, management, overview, watchFile,
 } from './bookcase.js'
 import { answers } from './patient-forms.js'
+import { metricsView } from './metrics.js'
 import { personalView } from './knowledge.js'
 import { wikiView } from './wiki.js'
 const labels = {
@@ -168,6 +169,7 @@ a.kind === 'scale'
  }`
 }
 export async function knowledgeView(type, ref, page, current, frame) {
+  if (type === 'metrics') return metricsView(current, frame)
   if (type === 'wiki' || type === 'review') {
     items = await get('library')
     if (current()) return wikiView(type, ref, current, frame, '')

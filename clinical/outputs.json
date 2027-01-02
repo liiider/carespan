@@ -1,0 +1,31 @@
+{
+  "mdt_sheet": {
+    "title": "MDT 病例讨论单",
+    "sections": [
+      {"key":"profile","title":"病例摘要"},
+      {"key":"course","title":"病史与专科要点"},
+      {"key":"evolution","title":"病灶与联合指标演变"},
+      {"key":"series","title":"检验与监测趋势"},
+      {"key":"medications","title":"用药与治疗时间轴"},
+      {"key":"checks","title":"原件与临床核查"},
+      {"key":"decisions","title":"既往决策与随访计划"},
+      {"key":"decision_options","title":"可讨论方向"},
+      {"key":"final_decision","title":"讨论结论与医生签名"}
+    ],
+    "options": [
+      {"option":"A","title":"现有资料能否支持按原计划随访？","sources":["decisions","course","profile"],"risks":"原计划可能未覆盖近期变化。","pending":"确认上次交代的完成情况及适用条件。"},
+      {"option":"B","title":"哪些资料需要补齐或复核后再评估？","sources":["checks","series","course"],"risks":"资料缺失或记录差异可能影响判断。","pending":"明确需要核对的原件、负责人和反馈时间。"},
+      {"option":"C","title":"是否需要联合评估并调整随访安排？","sources":["series","medications","evolution","checks","course"],"risks":"单项结果不能代表完整病程。","pending":"讨论参与科室、复评重点和时间。"}
+    ]
+  },
+  "patient_guidance": {
+    "title":"复诊指导",
+    "sections":[
+      {"key":"stage","fallback":"复诊前，请准备好以下资料。"},
+      {"key":"items","fallback":"带上近期的检查报告和就诊记录。"},
+      {"key":"medications","text":"带上正在使用的药品清单，写明每次用量和服用时间。"},
+      {"key":"plan","text":"如已预约，请以医院确认的时间为准。资料暂时不齐时，请告诉医生。"}
+    ],
+    "upload_hint":"请上传本次复诊所需的报告，保留检查日期和完整页面。"
+  }
+}

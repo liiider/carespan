@@ -23,7 +23,6 @@ import {
   state,
   watchCare,
   searchBox,
-  later,
   pills,
 } from './ui.js'
 import { launch, manage } from './followup.js'
@@ -39,16 +38,27 @@ let data,
   activePerson
 const stageName = (e) => esc(e.stage_title || '未记录')
 let taskFilter = '全部',
-  querySeq = 0
+  cohortKey = ''
 function peopleCards(records) {
-  return (
-    records
-      .map(
-        (m) =>
-          `<a class="pm-patient-card ${m.id === activePerson?.id ? 'active' : ''}" href="#people/${m.id}"><span class="profile-icon">${esc(m.name[0])}</span><span class="flex"><b>${esc(m.name)}</b><small>${esc([m.code, m.mrn].filter(Boolean).join(' · '))}</small></span>${m.active ? badge('在管 ' + m.active, 'good') : ''}</a>`,
-      )
-      .join('') || empty('暂无匹配的患者')
-  )
+  const query = term.trim().toLowerCase()
+  return records.map(m=>{
+    if (![m.name,m.code,m.mrn].some(x=>(x || '').toLowerCase().includes(query))) return ''
+    const hit = m.cohort_tags.find(t=>t.key===cohortKey)
+    if (cohortKey && !hit) return ''
+    const reason = hit && (m.active>1?'#'+hit.eid+' · ':'')+hit.reason
+    return `<a class="pm-patient-card ${m.id===activePerson?.id?'active':''}" href="#people/${m.id}">
+      <span class="profile-icon">${esc(m.name[0])}</span>
+      <span class="flex"><b>${esc(m.name)}</b><small>${esc([m.code,m.mrn].filter(Boolean).join(' · '))}</small></span>
+      ${hit?`<small class="cohort-reason" title="${esc(reason)}">${esc(reason)}</small>`:
+        m.active?badge('在管 '+m.active,'good'):''}</a>`
+  }).join('') || empty('暂无匹配的患者')
+}
+
+function cohortBar(filters) {
+  if (!filters.length) return ''
+  return `<div class="cohort-bar" role="group" aria-label="专病队列">
+    ${[{key:'',label:'全部'},...filters].map(x=>button('cohort-filter',esc(x.label),'plain',
+      `aria-pressed="${x.key===cohortKey}" data-key="${esc(x.key)}"`)).join('')}</div>`
 }
 function profile(m) {
   return `<div class="profile"><div class="card">
@@ -71,24 +81,29 @@ function profile(m) {
  }${timeline(m)}</div>`
 }
 export async function peopleView(id, ok, frame) {
-  const [list, m, invites] = await Promise.all([get('people', { q: term }), id ? get('person', { id }) : null, get('invites')])
+  const [{people:list,cohort_filters:filters}, m, invites] = await Promise.all([get('cohort'), id ? get('person', { id }) : null, get('invites')])
   const waiting = invites.filter(x => x.state === 'submitted' && !x.expired).length
   if (!ok()) return
   activePerson = m
+  if (!filters.some(x=>x.key===cohortKey)) cohortKey = ''
   frame(
     'people',
     `<div class="patient-management ${m ? 'profile-selected' : ''}"><aside class="pm-picker"><div><div class="between pm-heading"><h1>患者管理</h1>${button('invite-create', icon('plus', 15) + '邀请建档', 'btn primary')}</div>
- ${searchBox('pm-search', '姓名、编号或病历号', term)}
+ ${searchBox('pm-search', '姓名、编号或病历号', term)}${cohortBar(filters)}
  ${button('invite-list', icon('qr', 16) + '邀请记录' + (waiting ? badge(waiting + ' 待确认', 'warn') : '') + icon('next', 14), 'plain invite-log wide')}</div><nav id="pm-patient-list">${peopleCards(list)}</nav></aside>
  <section class="profile-content">${m ? `${detailHeader('people', '患者详情', '返回列表')}<div class="detail-body" id="pm-content">${profile(m)}</div>` : `<div class="pm-empty">${icon('people', 36)}<h2>请选择患者</h2></div>`}</section></div>`,
   )
   if (m) bindTimeline(m)
-  $('#pm-search').oninput = later(async (e) => {
+  const paint = () => { $('#pm-patient-list').innerHTML = peopleCards(list) }
+  $('#pm-search').oninput = e => {
     term = e.target.value
-    const seq = ++querySeq,
-      records = await get('people', { q: term })
-    if (seq === querySeq && ok()) $('#pm-patient-list').innerHTML = peopleCards(records)
-  })
+    paint()
+  }
+  actions['cohort-filter'] = b => {
+    cohortKey = b.dataset.key
+    for (const el of b.parentNode.children) el.setAttribute('aria-pressed',String(el===b))
+    paint()
+  }
 }
 function head(label, n, action = '') {
   return `<div class="between case-section-head"><div class="row"><h2>${label}</h2>${Number.isInteger(n) ? badge(n) : ''}</div>${action}</div>`

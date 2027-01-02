@@ -16,6 +16,9 @@ export function answers(questions, saved = [], readonly = false) {
 
 export function taskBody(task, locked = false) {
   const { questions, body } = task.payload
+  if (task.payload.guidance) return body.split(/\r?\n/).map(line=>
+    line.startsWith('□') ? `<label class="check-line space"><input type="checkbox" ${locked?'disabled':''}>${esc(line.slice(1).trim())}</label>`
+      : `<p class="space">${esc(line)}</p>`).join('')
   return questions ? answers(questions, task.response || [], locked) : `<div class="prose space">${format(body)}</div>`
 }
 

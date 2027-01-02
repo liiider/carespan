@@ -24,6 +24,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import briefing
 import demo_seed
+import dossier
+import core
 import budgets
 import care
 import chat
@@ -78,6 +80,9 @@ def home(s, _):
     mode = getattr(s, 'deployment_mode', 'private')
     data.update(deployment_mode=mode, demo_cloud=mode=='demo_cloud')
     if s.doctor:
+        data['specialty'] = dossier.specialty_for(s.db)
+        data['specialties'] = list(getattr(s,'specialties',()))
+        data['metric_group'] = dossier.SPECIALTIES.get(data['specialty'],{}).get('group','')
         data['care_revision'] = care_revision(s, {})
         data['doctor'] = care.profile(s.db)
         data['reminder_hours'] = workload.reminder_hours(s)
@@ -92,8 +97,38 @@ WORK_READ = {'today': briefing.today, 'case-workspace': briefing.case_workspace,
 WORK_WRITE = {'workspace-run': briefing.workspace_run, 'extract-run': briefing.extract_attachment,
               'extract-confirm': briefing.confirm, 'demo-reset': demo_seed.reset}
 
+def cohort(s, d):
+    s.medical()
+    specialty = dossier.specialty_for(s.db)
+    filters = dossier.SPECIALTIES.get(specialty,{}).get('cohort_filters',[])
+    people = care.people(s,d)
+    by_member = {m['id']: m for m in people}
+    for patient in people:
+        patient['cohort_tags'] = []
+    if filters:
+        for eid, member in s.db.execute("SELECT id,member FROM enrollment WHERE state='在管' ORDER BY id DESC"):
+            if member in by_member:
+                by_member[member]['cohort_tags'].extend(dossier.cohort_tags(s.db,eid,specialty))
+    return dict(cohort_filters=[dict(key=r['key'],label=r['label']) for r in filters],people=people)
+
+
+def guidance_send(s, d):
+    s.medical()
+    request = dict(eid=d.get('eid'),kind='instruction',title=d.get('title'),due=d.get('due'),
+                   body=d.get('content'),allow_upload=d.get('allow_upload',False),
+                   upload_hint=dossier.OUTPUTS['patient_guidance']['upload_hint'],
+                   confirmed=d.get('confirmed',True))
+    if 'reviewed_report' in d:
+        request['reviewed_report'] = d['reviewed_report']
+    result = followup.create(s,request,guidance=True)
+    task = s.task(result['task'])
+    return dict(result,url=result.get('link'),preview={k:task[k] for k in
+                ('title','due','payload','allow_upload','upload_hint')})
+
+
 READ = {
     **WORK_READ,
+    'cohort': cohort,
     'home': home,
     'care-revision': care_revision,
     'invites': care.invites,
@@ -142,6 +177,9 @@ WRITE = {
     'end': care.end_care,
     'read-notices': lambda s, d: care.notifications(s, True),
     'dispatch': care.dispatch,
+    'mdt-sheet': briefing.mdt_sheet,
+    'guidance-draft': briefing.guidance_draft,
+    'guidance-send': guidance_send,
     'followup-create': followup.create,
     'followup-supplement': partial(followup.create, supplement=True),
     'link-reissue': followup.reissue,
@@ -375,11 +413,36 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(result, cookie=cookie)
 
     def api(self, role, name, url):
-        data = self.request_data(url)
+        data = {} if self.command == 'DELETE' else self.request_data(url)
         post = self.command == 'POST'
         cookie_name = f'demo_{self.server.server_port}_{role}'
         token = self.cookie(cookie_name)
         path = ('Path=/api/' if role=='doctor' else f'Path=/api/{role}/') + '; HttpOnly; SameSite=Strict'
+        choices = getattr(self.server,'specialties',{})
+        # 另一个标签切换 Cookie 后，旧页不得向新库提交同号患者的操作。
+        if choices and role=='doctor':
+            expected = parse_qs(url.query).get('_workspace')
+            if expected:
+                data.pop('_workspace',None)
+                selected = self.cookie(f'demo_{self.server.server_port}_specialty')
+                require(expected==[selected if selected in choices else 'base'],'已切换科室，请重新打开工作台',401)
+        if role=='doctor' and name=='switch-specialty':
+            require(post and choices,'仅专科演示可切换',403)
+            with closing(connect(self.server.db_path)) as current:
+                owner_for(current,role,token)
+        if choices and role=='doctor' and name in ('login','switch-specialty'):
+            require(post,'请提交登录表单',405)
+            target = data.get('specialty',data.get('user') if name=='login' else None)
+            if name=='login' and 'specialty' not in data and target=='doctor':
+                target = ''
+            else:
+                require(isinstance(target,str) and target in choices,'请选择科室')
+            host = getattr(self.server,'host_server',self.server)
+            with closing(connect(choices.get(target,host).db_path)) as db, db:
+                result = core.create_session(db,core.DOCTOR) if target else auth(db,role,name,data)
+            selector = f'demo_{host.server_port}_specialty={target}; Path=/; HttpOnly; SameSite=Lax'
+            return self.send_json(dict(ok=True,specialty=target),cookie=[
+                cookie_name+'='+result['token']+'; '+path,selector if target else selector+'; Max-Age=0'])
         with closing(connect(self.server.db_path)) as c:
             if name in ('code', 'login'):
                 require(post, '请提交登录表单', 405)
@@ -394,6 +457,14 @@ class Handler(BaseHTTPRequestHandler):
             owner = owner_for(c, role, token)
             s = Scope(c, owner, legacy_qa=self.server.legacy_qa, session_owner=partial(owner_for, c, role, token))
             s.deployment_mode = self.server.deployment_mode
+            s.specialties = choices
+            if name == 'metrics' or name.startswith('metrics/'):
+                with care_transaction(c, self.command != 'GET'):
+                    if self.command == 'DELETE':
+                        result = dossier.delete_metric(s, name.split('/')[1])
+                    else:
+                        result = dossier.save_metric(s, data) if post else dossier.list_metrics(s)
+                return self.send_json(result)
             if name in ('workspace-run','workspace-run-stream','extract-run'):
                 stream = name == 'workspace-run-stream'
                 s.medical()
@@ -442,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(result)
                 require(self.server.fixed_provider is None, '模型配置已锁定', 409)
                 with model_store.lock:
-                    cfg = model.demo_candidate(data, self.server.db_path)
+                    cfg = model.demo_candidate(data, self.server.config_path)
                 return self.send_json(model.test_connection(cfg))
             if name == 'model-settings':
                 s.medical()
@@ -452,8 +523,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json(model.demo_readonly(self.server.provider))
                     return self.send_json({'fixed': True, 'deployment_mode': self.server.deployment_mode, **public_model(self.server.provider)})
                 if post:
-                    return self.send_json(public_model(model.save_settings(data, self.server.db_path, self.server.deployment_mode)))
-                config = model.settings(self.server.db_path, self.server.deployment_mode)
+                    return self.send_json(public_model(model.save_settings(data, self.server.config_path, self.server.deployment_mode)))
+                config = model.settings(self.server.config_path, self.server.deployment_mode)
                 config['enabled'] = self.server.provider['provider'] != 'disabled'
                 return self.send_json(config)
             if name == 'logout':
@@ -477,6 +548,12 @@ class Handler(BaseHTTPRequestHandler):
                 s.medical()
                 require(post, '请提交待核对的资料', 405)
                 return self.send_json(wiki.proposal(s, data, self.server.provider))
+            if name == 'case-export':
+                require(self.command=='GET','下载请求无效',405)
+                with care_transaction(c,False):
+                    filename, archive = dossier.case_export(s,briefing.Sources(s,data.get('eid')))
+                self.headers_out(200,len(archive),'application/zip',filename=filename)
+                return self.wfile.write(archive)
             if name == 'file-export':
                 require(not post, '下载请求无效', 405)
                 with c:
@@ -522,7 +599,7 @@ class Handler(BaseHTTPRequestHandler):
                     allowed.add(f'{self.connection.getsockname()[0]}:{self.server.server_port}')
                 require(host in allowed,
                         '访问地址未配置', 403)
-            if self.command == 'POST':
+            if self.command in ('POST','DELETE'):
                 require(self.headers.get('Origin', origin) == origin and
                         self.headers.get('Sec-Fetch-Site') != 'cross-site', '仅支持同源提交', 403)
             url = urlsplit(self.path)
@@ -539,9 +616,16 @@ class Handler(BaseHTTPRequestHandler):
                 require(not entry and not patient_page, '请使用医生提供的患者入口', 404)
             if entry:
                 self.server.limit_requests(self.client_address[0])
+            if url.path=='/api/doctor/specialties' and self.command=='GET':
+                return self.send_json(list(getattr(self.server,'specialties',{})))
+            if getattr(self.server,'specialties',None):
+                self.server = self.server.select_workspace(self,url,entry,patient_page)
             if self.server.sandbox and (url.path.startswith('/api/') or patient_page or
                                         url.path in ('/','/doctor','/doctor/')):
                 self.server = self.server.sandbox.select(self,url,entry,patient_page)
+            if self.command == 'DELETE':
+                require(re.fullmatch(r'/api/doctor/metrics/[0-9]+', url.path), '地址无效', 404)
+                return self.api('doctor', url.path[len('/api/doctor/'):], url)
             if entry:
                 if entry[1] == 'public':
                     return self.public_api(entry[2], url)
@@ -592,6 +676,7 @@ class Handler(BaseHTTPRequestHandler):
 
     do_GET = process
     do_POST = process
+    do_DELETE = process
 
 
 class Runtime:
@@ -599,6 +684,7 @@ class Runtime:
 
     def setup_workspace(self,path):
         self.db_path = Path(path).resolve()
+        self.config_path = self.db_path
         self.parser = parse_jobs.Queue(self.db_path)
         self.guard = threading.Lock()
         self.report_jobs = {}
@@ -714,7 +800,62 @@ class Runtime:
             window.append(now)
 
 
+def mobile_query(kind,token):
+    sql = {'demo':'SELECT 1 FROM meta WHERE key=?',
+           'invite':'SELECT 1 FROM invite WHERE token_hash=?',
+           'task':'SELECT 1 FROM task_link WHERE token_hash=?',
+           'device':'SELECT 1 FROM device_binding WHERE token_hash=?'}[kind]
+    key = ('demo-upload:' if kind=='demo' else '')+care.digest(token)
+    return sql,key
+
+
+def mobile_key(handler,url,entry,patient_page,port):
+    mobile = None
+    if entry or patient_page:
+        if url.path=='/consult' or (entry and entry[1]=='consult'):
+            mobile = ('device', handler.cookie(f'device_binding_{port}'))
+        else:
+            if entry:
+                handler.parsed_body = handler.request_data(url)
+                link = handler.parsed_body.get('token')
+            else:
+                link = url.path.split('/')[-1]
+            kind = 'demo' if 'demo-upload' in url.path else 'invite' if 'invite' in url.path else 'task'
+            mobile = (kind,link)
+    return mobile
+
+
+class SpecialtyWorkspace(Runtime):
+    def __init__(self,host,path):
+        self.host_server = host
+        self.setup_workspace(path)
+        self.config_path = host.db_path
+
+    def __getattr__(self,key):
+        return getattr(self.host_server,key)
+
+    @property
+    def provider(self):
+        return self.host_server.provider
+
+
 class Server(Runtime, ThreadingHTTPServer):
+    def select_workspace(self,handler,url,entry,patient_page):
+        mobile = mobile_key(handler,url,entry,patient_page,self.server_port)
+        if mobile:
+            kind,token = mobile
+            if isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9_-]{24,43}',token):
+                sql,key = mobile_query(kind,token)
+                for site in [self,*self.specialties.values()]:
+                    with closing(sqlite3.connect(site.db_path.as_uri()+'?mode=ro',uri=True)) as db:
+                        if db.execute(sql,(key,)).fetchone():
+                            return site
+            return self
+        if url.path.startswith('/api/'):
+            return self.specialties.get(handler.cookie(f'demo_{self.server_port}_specialty'),self)
+        return self
+
+
     sandbox = None
     patient_only = False
     patient_port = None
@@ -722,9 +863,10 @@ class Server(Runtime, ThreadingHTTPServer):
 
     def serve_forever(self, poll_interval=0.5):
         if not self.patient_only:
-            with closing(connect(self.db_path)) as c:
-                if c.execute('SELECT 1 FROM kb_job WHERE finished IS NULL LIMIT 1').fetchone():
-                    self.parser.wake()
+            for site in [self,*self.specialties.values()]:
+                with closing(connect(site.db_path)) as c:
+                    if c.execute('SELECT 1 FROM kb_job WHERE finished IS NULL LIMIT 1').fetchone():
+                        site.parser.wake()
         return super().serve_forever(poll_interval)
 
     def service_actions(self):
@@ -735,6 +877,8 @@ class Server(Runtime, ThreadingHTTPServer):
     def server_close(self):
         if self.sandbox:
             self.sandbox.close()
+        for site in getattr(self,'specialties',{}).values():
+            site.parser.stop()
         if self.parser:
             self.parser.stop()
         super().server_close()
@@ -812,11 +956,7 @@ class DemoSandbox:
     def mobile_path(self, kind, token):
         # 手机仅携带一次性链接或设备凭据。定位后仍由各业务接口校验权限、过期与消费状态。
         require(isinstance(token,str) and re.fullmatch(r'[A-Za-z0-9_-]{24,43}',token),'链接无效',410)
-        sql = {'demo':'SELECT 1 FROM meta WHERE key=?',
-               'invite':'SELECT 1 FROM invite WHERE token_hash=?',
-               'task':'SELECT 1 FROM task_link WHERE token_hash=?',
-               'device':'SELECT 1 FROM device_binding WHERE token_hash=?'}[kind]
-        key = ('demo-upload:' if kind=='demo' else '')+care.digest(token)
+        sql,key = mobile_query(kind,token)
         for path in self.paths():
             if path.stat().st_mtime <= time.time()-86400:
                 continue
@@ -828,18 +968,7 @@ class DemoSandbox:
     def select(self, handler, url, entry, patient_page):
         cookie = f'visitor_{self.host.server_port}'
         token = handler.cookie(cookie)
-        mobile = None
-        if entry or patient_page:
-            if url.path=='/consult' or (entry and entry[1]=='consult'):
-                mobile = ('device', handler.cookie(f'device_binding_{self.host.server_port}'))
-            else:
-                if entry:
-                    handler.parsed_body = handler.request_data(url)
-                    link = handler.parsed_body.get('token')
-                else:
-                    link = url.path.split('/')[-1]
-                kind = 'demo' if 'demo-upload' in url.path else 'invite' if 'invite' in url.path else 'task'
-                mobile = (kind,link)
+        mobile = mobile_key(handler,url,entry,patient_page,self.host.server_port)
         with self.guard:
             if mobile:
                 path = self.mobile_path(*mobile)
@@ -913,8 +1042,25 @@ def make_server(path, port, provider=None, *, legacy_qa=False, deployment_mode='
     server.setup_workspace(path)
     server.deployment_mode = deployment_mode
     server.fixed_provider = provider
+    server.specialties = {}
     if demo_sandbox:
         server.sandbox = DemoSandbox(server)
+    elif deployment_mode=='demo_cloud':
+        with closing(connect(path)) as db:
+            demo = db.execute("SELECT 1 FROM meta WHERE key='initial' AND value='demo'").fetchone()
+        if demo:
+            try:
+                for key in dossier.SPECIALTIES:
+                    target = server.db_path.with_suffix('.'+key+'.sqlite3')
+                    check_deployment(target,deployment_mode)
+                    initialize(target,'demo',key)
+                    with closing(connect(target)) as db:
+                        require(dossier.specialty_for(db)==key,'演示库科室不匹配')
+                    check_deployment(target,deployment_mode,mount=True)
+                    server.specialties[key] = SpecialtyWorkspace(server,target)
+            except BaseException:
+                server.server_close()
+                raise
     return server
 
 
@@ -986,7 +1132,7 @@ def main():
     parser.add_argument('--public-url', default='')
     parser.add_argument('--port', type=int, default=8976)
     parser.add_argument('--patient-port', type=int, help='另开仅供建档、任务和咨询的本机端口')
-    parser.add_argument('--db', default='main', help='工作库名称。已存在则继续使用')
+    parser.add_argument('--db', help='工作库名称。已存在则继续使用')
     parser.add_argument('--initial', choices=['demo', 'blank', 'empty', 'joined', 'pending', 'answered'], default='pending',
                         help='blank 不导入示例方案或扩展资料，适合从零查阅知识')
     parser.add_argument('--open', action='store_true')
@@ -1005,7 +1151,8 @@ def main():
                                          or args.port and args.patient_port == args.port):
         parser.error('普通模式可使用不同的本机患者端口')
     try:
-        path = working_path(args.db)
+        default_db = 'demo-clinical' if args.initial=='demo' and args.deployment_mode=='demo_cloud' else 'main'
+        path = working_path(default_db if args.db is None else args.db)
         check_mode(path, args.legacy_qa)
         check_deployment(path, args.deployment_mode)
         require(args.deployment_mode != 'demo_cloud' or not args.local_model,'演示模式不使用内网配置')
